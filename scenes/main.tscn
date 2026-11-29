@@ -1,7 +1,8 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
+[ext_resource type="Script" path="res://scripts/asset_showcase.gd" id="3_showcase"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sky_top_color = Color(0.05, 0.03, 0.2, 1)
@@ -35,6 +36,10 @@ environment = SubResource("Environment_night")
 
 [node name="CityBlock" type="Node3D" parent="."]
 script = ExtResource("2_city")
+
+[node name="AssetShowcase" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 16)
+script = ExtResource("3_showcase")
 
 [node name="Moon" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866, 0.25, -0.433, 0, 0.866, 0.5, 0.5, -0.433, 0.75, 0, 40, 0)
