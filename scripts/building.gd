@@ -49,10 +49,11 @@ func _rebuild() -> void:
 	shape.position = Vector3(0, size.y * 0.5, 0)
 	add_child(shape)
 
-	var wall := StandardMaterial3D.new()
-	wall.albedo_color = Color(0.16, 0.17, 0.26)
-	wall.roughness = 0.6
-	wall.metallic = 0.1
+	var wall := ShaderMaterial.new()
+	wall.shader = _wall_shader()
+	wall.set_shader_parameter("window_color_a", Color(1.0, 0.85, 0.5))
+	wall.set_shader_parameter("window_color_b", sign_color)
+	wall.set_shader_parameter("seed_value", float(int(abs(global_position.x * 7.0 + global_position.z * 13.0)) % 97))
 	var neon := _emissive(neon_color, 2.5)
 
 	_box(Vector3(size.x, size.y, size.z), Vector3(0, size.y * 0.5, 0), wall)
@@ -83,3 +84,41 @@ func _box(box_size: Vector3, pos: Vector3, mat: Material) -> void:
 	mi.material_override = mat
 	mi.position = pos
 	add_child(mi)
+
+# Dark walls with a grid of windows, some lit and some dark, drawn by a tiny shader.
+static var _shader_cache: Shader
+
+static func _wall_shader() -> Shader:
+	if _shader_cache == null:
+		_shader_cache = Shader.new()
+		_shader_cache.code = """
+shader_type spatial;
+uniform vec4 wall_color : source_color = vec4(0.16, 0.17, 0.26, 1.0);
+uniform vec4 window_color_a : source_color = vec4(1.0, 0.85, 0.5, 1.0);
+uniform vec4 window_color_b : source_color = vec4(0.1, 0.9, 1.0, 1.0);
+uniform float cell_w = 3.0;
+uniform float cell_h = 4.0;
+uniform float seed_value = 1.0;
+varying vec3 local_pos;
+varying vec3 local_normal;
+void vertex() {
+	local_pos = VERTEX;
+	local_normal = NORMAL;
+}
+void fragment() {
+	ALBEDO = wall_color.rgb;
+	ROUGHNESS = 0.6;
+	if (abs(local_normal.y) < 0.5) {
+		float across = abs(local_normal.x) > 0.5 ? local_pos.z : local_pos.x;
+		vec2 cell = vec2(across / cell_w, local_pos.y / cell_h);
+		vec2 id = floor(cell);
+		vec2 f = fract(cell);
+		float win = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.75);
+		float rnd = fract(sin(dot(id + vec2(seed_value), vec2(12.9898, 78.233))) * 43758.5453);
+		float lit = step(0.45, rnd);
+		vec3 col = mix(window_color_a.rgb, window_color_b.rgb, step(0.85, rnd));
+		EMISSION = col * win * lit * 1.1;
+	}
+}
+"""
+	return _shader_cache
