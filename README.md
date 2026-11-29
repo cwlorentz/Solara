@@ -16,6 +16,9 @@ A futuristic open-world game, built in Godot 4 (standard version, 4.3 or newer).
 
 ## Building the world by hand
 - **Buildings:** in the Scene panel click **+**, search "Building", add it. Move it in the 3D view and change its size, colors, window bands and sign in the Inspector. Copy one with Ctrl+D.
+- **Solarpunk look:** buildings are textured metal with moss, vines and roof gardens. Each Building has Wall Look, Moss Growth, Roof Garden, Vines and Conduits settings. Textures are free CC0 from Poly Haven (see `assets/textures/README.md`).
+- **Nature nodes:** `SolarTree`, `GrassPatch`, `Waterfall` and `Cable` can be added with Add Node.
+- **Getting around the tall city:** kit pieces `Skybridge` (walkable, with a garden), `WalkwayRing` (a walkway around a tower) and `Ramp` link buildings at different heights. A ramp on the west side of the tall tower leads up to its walkway.
 - **Building styles:** each Building has a Style (box, stepped, tower, shop, round).
 - **Snap-together kit:** drag pieces from `scenes/kit/` (wall blocks, roof cap, balcony, tank, antenna, sign...) into the scene and stack them. Pieces snap to a grid; see the `KitDemo` building out past the shop at the east end of the road.
 - **Your own or free models:** drop `.glb` files into `assets/imported/`. See the README in that folder.
@@ -25,4 +28,4 @@ A futuristic open-world game, built in Godot 4 (standard version, 4.3 or newer).
 2. Neon city block (done)
 3. Walk and drive (done)
 4. Friendly editor tools: model import, hand-placed buildings, building kit (done), more to come
-5. Painterly cartoon look and day-night cycle (started)
+5. Painterly cartoon look, day-night cycle, solarpunk metal-and-nature city (done)

@@ -138,8 +138,8 @@ func _apply() -> void:
 
 	if _sun:
 		_sun.rotation_degrees = Vector3(-asin(elev) * 57.3, lerpf(-70.0, 70.0, clampf((hour - 6.0) / 12.0, 0.0, 1.0)), 0.0)
-		_sun.light_energy = 0.85 * day
-		_sun.light_color = Color(1.0, 0.97, 0.9).lerp(Color(1.0, 0.6, 0.35), dusk)
+		_sun.light_energy = 0.75 * day
+		_sun.light_color = Color(1.0, 0.97, 0.9).lerp(Color(1.0, 0.78, 0.55), dusk)
 		_sun.visible = day > 0.01
 	if _moon:
 		_moon.rotation_degrees = Vector3(asin(elev) * 57.3 - 20.0, 120.0, 0.0)
@@ -156,7 +156,8 @@ func _apply() -> void:
 	if _env:
 		_env.ambient_light_color = Color(0.45, 0.4, 0.8).lerp(Color(0.85, 0.9, 1.0), day)
 		_env.ambient_light_energy = lerpf(1.0, 0.55, day)
-		_env.fog_light_color = horizon * 0.85
+		_env.fog_light_color = horizon.lerp(Color(0.6, 0.66, 0.82), 0.55) * 0.85
+		_env.fog_density = 0.0016
 		_env.glow_intensity = lerpf(1.2, 0.5, day)
 
 	var night := 1.0 - day

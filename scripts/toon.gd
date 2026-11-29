@@ -4,7 +4,6 @@ extends RefCounted
 # Used by buildings, kit pieces, the car and the character.
 
 static var _outline_shader: Shader
-static var _wall_shader: Shader
 
 const OUTLINE_COLOR := Color(0.06, 0.04, 0.14)
 
@@ -60,65 +59,57 @@ static func glow(color: Color, energy: float = 2.5) -> StandardMaterial3D:
 	m.emission_energy_multiplier = energy
 	return m
 
-# Painted wall with a grid of lit and dark windows. `size` is the block's size,
-# used to line the window grid up with the ground and corners.
-static func wall_material(wall_color: Color, size: Vector3, window_a: Color, window_b: Color, seed_value: float, round_radius: float = 0.0, windows: bool = true) -> ShaderMaterial:
-	if _wall_shader == null:
-		_wall_shader = Shader.new()
-		_wall_shader.code = """
-shader_type spatial;
-render_mode diffuse_toon, specular_disabled;
-uniform vec4 wall_color : source_color = vec4(0.9, 0.85, 0.7, 1.0);
-uniform vec4 window_color_a : source_color = vec4(1.0, 0.85, 0.5, 1.0);
-uniform vec4 window_color_b : source_color = vec4(0.1, 0.9, 1.0, 1.0);
-uniform float cell_w = 3.0;
-uniform float cell_h = 4.0;
-uniform float seed_value = 1.0;
-uniform vec3 half_size = vec3(1.0);
-uniform float round_radius = 0.0;
-uniform bool windows_on = true;
-varying vec3 local_pos;
-varying vec3 local_normal;
-void vertex() {
-	local_pos = VERTEX;
-	local_normal = NORMAL;
-}
-void fragment() {
-	float height01 = clamp((local_pos.y + half_size.y) / (half_size.y * 2.0), 0.0, 1.0);
-	// Painterly: slightly darker toward the ground, lighter toward the top.
-	vec3 base = wall_color.rgb * mix(0.72, 1.05, height01);
-	ALBEDO = base;
-	ROUGHNESS = 0.9;
-	if (windows_on && abs(local_normal.y) < 0.5) {
-		float across;
-		if (round_radius > 0.0) {
-			across = atan(local_pos.z, local_pos.x) * round_radius;
-		} else if (abs(local_normal.x) > 0.5) {
-			across = local_pos.z + half_size.z;
-		} else {
-			across = local_pos.x + half_size.x;
-		}
-		vec2 cell = vec2(across / cell_w, (local_pos.y + half_size.y) / cell_h);
-		vec2 id = floor(cell);
-		vec2 f = fract(cell);
-		float win = step(0.2, f.x) * step(f.x, 0.8) * step(0.22, f.y) * step(f.y, 0.78);
-		float rnd = fract(sin(dot(id + vec2(seed_value), vec2(12.9898, 78.233))) * 43758.5453);
-		float lit = step(0.45, rnd);
-		vec3 col = mix(window_color_a.rgb, window_color_b.rgb, step(0.85, rnd));
-		// Dark windows are a deeper tint of the wall, lit windows glow.
-		ALBEDO = mix(ALBEDO, base * 0.45, win * (1.0 - lit));
-		EMISSION = col * win * lit * 1.1;
-	}
-}
-"""
+# --- Detailed textured surfaces -------------------------------------------------
+
+# Wall looks you can pick from. The name is the folder in res://assets/textures/.
+const WALL_TEXTURES := ["blue_metal_plate", "corrugated_iron_03", "painted_metal_shutter", "worn_mossy_plasterwall"]
+
+static func tex(folder: String, file: String) -> Texture2D:
+	var path := "res://assets/textures/%s/%s.jpg" % [folder, file]
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
+
+# A detailed painted/photo surface with moss growth and optional lit windows.
+static func surface(texture_folder: String, tint: Color, tint_strength: float = 0.6, tex_scale: float = 0.18, growth: float = 0.0, seed_value: float = 1.0, outline_width: float = 0.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = _wall_shader
-	m.set_shader_parameter("wall_color", wall_color)
+	m.shader = load("res://shaders/solar_surface.gdshader") as Shader
+	m.set_shader_parameter("albedo_tex", tex(texture_folder, "albedo"))
+	m.set_shader_parameter("normal_tex", tex(texture_folder, "normal"))
+	m.set_shader_parameter("rough_tex", tex(texture_folder, "rough"))
+	m.set_shader_parameter("moss_tex", tex("worn_mossy_plasterwall", "albedo"))
+	m.set_shader_parameter("tint", tint)
+	m.set_shader_parameter("tint_strength", tint_strength)
+	m.set_shader_parameter("tex_scale", tex_scale)
+	m.set_shader_parameter("growth", growth)
+	m.set_shader_parameter("seed_value", seed_value)
+	if outline_width > 0.0:
+		m.next_pass = outline(outline_width, 0)
+	return m
+
+# Building wall: detailed texture, moss, and a grid of lit and dark windows.
+# `size` is the block's size, used to line the window grid up with the ground and corners.
+static func wall_material(wall_color: Color, size: Vector3, window_a: Color, window_b: Color, seed_value: float, round_radius: float = 0.0, windows: bool = true, texture_index: int = 0, growth: float = 0.3) -> ShaderMaterial:
+	var folder: String = WALL_TEXTURES[clampi(texture_index, 0, WALL_TEXTURES.size() - 1)]
+	var scale_for := 0.2
+	var m := surface(folder, wall_color, 0.75, scale_for, growth, seed_value)
+	m.set_shader_parameter("windows_on", windows)
 	m.set_shader_parameter("window_color_a", window_a)
 	m.set_shader_parameter("window_color_b", window_b)
-	m.set_shader_parameter("seed_value", seed_value)
 	m.set_shader_parameter("half_size", size * 0.5)
 	m.set_shader_parameter("round_radius", round_radius)
-	m.set_shader_parameter("windows_on", windows)
-	m.next_pass = outline(0.12, 1 if round_radius > 0.0 else 0)
+	m.set_shader_parameter("dirt", 0.25)
+	m.next_pass = outline(0.1, 1 if round_radius > 0.0 else 0)
+	return m
+
+# Leafy, swaying foliage for trees, bushes and vines.
+static func foliage(color_low: Color, color_high: Color, radius: float = 1.0, outline_width: float = 0.05) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/foliage.gdshader") as Shader
+	m.set_shader_parameter("leaf_tex", tex("leafy_grass", "albedo"))
+	m.set_shader_parameter("color_low", color_low)
+	m.set_shader_parameter("color_high", color_high)
+	m.set_shader_parameter("radius", radius)
+	if outline_width > 0.0:
+		m.next_pass = outline(outline_width, 2)
 	return m

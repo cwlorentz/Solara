@@ -12,6 +12,7 @@ extends StaticBody3D
 # For building from separate pieces instead, see BuildingPiece and scenes/kit/.
 
 enum Style { BOX, STEPPED, TOWER, SHOP, ROUND }
+enum WallLook { METAL_PANEL, RIBBED_METAL, SLATTED_METAL, MOSSY_PLASTER }
 
 @export var style: Style = Style.BOX:
 	set(value):
@@ -21,9 +22,29 @@ enum Style { BOX, STEPPED, TOWER, SHOP, ROUND }
 	set(value):
 		size = value
 		_rebuild()
-@export var wall_color: Color = Color(0.93, 0.86, 0.72):
+@export var wall_look: WallLook = WallLook.METAL_PANEL:
+	set(value):
+		wall_look = value
+		_rebuild()
+@export var wall_color: Color = Color(0.62, 0.7, 0.8):
 	set(value):
 		wall_color = value
+		_rebuild()
+@export_range(0.0, 1.0) var moss_growth: float = 0.5:
+	set(value):
+		moss_growth = value
+		_rebuild()
+@export var roof_garden: bool = true:
+	set(value):
+		roof_garden = value
+		_rebuild()
+@export_range(0, 12) var vines: int = 4:
+	set(value):
+		vines = value
+		_rebuild()
+@export var conduits: bool = true:
+	set(value):
+		conduits = value
 		_rebuild()
 @export var neon_color: Color = Color(1.0, 0.1, 0.6):
 	set(value):
@@ -43,6 +64,7 @@ enum Style { BOX, STEPPED, TOWER, SHOP, ROUND }
 		_rebuild()
 
 var _seed := 1.0
+var _tops: Array = []   # roof tops, for gardens: {pos, size}
 
 func _ready() -> void:
 	_rebuild()
@@ -55,6 +77,7 @@ func _rebuild() -> void:
 		remove_child(c)
 		c.free()
 	_seed = float(int(absf(position.x * 7.0 + position.z * 13.0)) % 97)
+	_tops.clear()
 
 	match style:
 		Style.BOX:
@@ -67,6 +90,8 @@ func _rebuild() -> void:
 			_build_shop()
 		Style.ROUND:
 			_build_round()
+	if roof_garden:
+		_add_roof_gardens()
 
 # --- Styles -----------------------------------------------------------------
 
@@ -134,9 +159,10 @@ func _build_round() -> void:
 	cm.bottom_radius = r
 	cm.height = size.y
 	mi.mesh = cm
-	mi.material_override = Toon.wall_material(wall_color, Vector3(r * 2.0, size.y, r * 2.0), Color(1.0, 0.85, 0.5), sign_color, _seed, r)
+	mi.material_override = Toon.wall_material(wall_color, Vector3(r * 2.0, size.y, r * 2.0), Color(1.0, 0.85, 0.5), sign_color, _seed, r, true, int(wall_look), moss_growth)
 	mi.position = Vector3(0, size.y * 0.5, 0)
 	add_child(mi)
+	_tops.append({"pos": Vector3(0, size.y + 0.5, 0), "size": Vector2(r * 1.6, r * 1.6)})
 	# Glowing ring on the roof edge.
 	var ring := MeshInstance3D.new()
 	var rm := CylinderMesh.new()
@@ -158,10 +184,15 @@ func _block(block_size: Vector3, pos: Vector3) -> void:
 	shape.shape = box_shape
 	shape.position = pos
 	add_child(shape)
-	var mat := Toon.wall_material(wall_color, block_size, Color(1.0, 0.85, 0.5), sign_color, _seed)
+	var mat := Toon.wall_material(wall_color, block_size, Color(1.0, 0.85, 0.5), sign_color, _seed, 0.0, true, int(wall_look), moss_growth)
 	_mesh_box(block_size, pos, mat)
+	if conduits:
+		_add_conduits(block_size, pos)
+	if pos.y - block_size.y * 0.5 < 0.1:   # only the ground-level block grows vines
+		_add_vines(block_size, pos)
 
 func _trim(tier: Vector3, top_y: float) -> void:
+	_tops.append({"pos": Vector3(0, top_y + 0.5, 0), "size": Vector2(tier.x, tier.z)})
 	_mesh_box(Vector3(tier.x + 0.4, 0.5, tier.z + 0.4), Vector3(0, top_y + 0.25, 0), Toon.glow(neon_color))
 
 func _add_sign(face: Vector3) -> void:
@@ -178,3 +209,52 @@ func _mesh_box(box_size: Vector3, pos: Vector3, mat: Material) -> void:
 	mi.material_override = mat
 	mi.position = pos
 	add_child(mi)
+
+# Glowing conduits up the corners and a bundle of pipes on one face: the metal-and-wire look.
+func _add_conduits(block_size: Vector3, pos: Vector3) -> void:
+	var glow := Toon.glow(neon_color, 1.8)
+	var dark := Toon.material(Color(0.14, 0.16, 0.22), 0.0)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var c := Vector3(sx * (block_size.x * 0.5 + 0.12), pos.y, sz * (block_size.z * 0.5 + 0.12))
+			_mesh_box(Vector3(0.4, block_size.y, 0.4), c, dark)
+			_mesh_box(Vector3(0.16, block_size.y, 0.16), c + Vector3(sx * 0.12, 0, sz * 0.12), glow)
+	# Pipe bundle on the +X face with glowing clamps.
+	for i in range(3):
+		var z := -block_size.z * 0.18 + i * 0.7
+		_mesh_box(Vector3(0.3, block_size.y * 0.96, 0.3), Vector3(block_size.x * 0.5 + 0.18, pos.y, z), dark)
+	var clamps := int(block_size.y / 6.0)
+	for k in range(clamps):
+		_mesh_box(Vector3(0.45, 0.22, 2.0), Vector3(block_size.x * 0.5 + 0.2, 3.0 + k * 6.0, -block_size.z * 0.18 + 0.7), glow)
+
+func _add_vines(block_size: Vector3, pos: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(_seed) + 11
+	var faces := [Vector3.RIGHT, Vector3.LEFT, Vector3(0, 0, 1), Vector3(0, 0, -1)]
+	for i in range(vines):
+		var normal: Vector3 = faces[rng.randi() % 4]
+		var along := Vector3(normal.z, 0, -normal.x)
+		var half := block_size.z * 0.5 if absf(normal.x) > 0.5 else block_size.x * 0.5
+		var top_y := rng.randf_range(0.4, 0.95) * block_size.y
+		var length := minf(rng.randf_range(5.0, 18.0), top_y)
+		var anchor := Vector3(normal.x * block_size.x * 0.5, 0, normal.z * block_size.z * 0.5) + along * rng.randf_range(-0.4, 0.4) * half * 2.0
+		Greenery.vine(self, Vector3(anchor.x, top_y, anchor.z), length, normal, i + int(_seed))
+
+func _add_roof_gardens() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(_seed) + 5
+	var first := 0
+	if style == Style.STEPPED or style == Style.TOWER:
+		first = maxi(_tops.size() - 1, 0)   # lower tiers are covered by the tiers above
+	for i in range(first, _tops.size()):
+		var t: Dictionary = _tops[i]
+		var area: Vector2 = (t["size"] as Vector2) * 0.78
+		if area.x < 4.0 or area.y < 4.0:
+			continue
+		var top: Vector3 = t["pos"]
+		Greenery.lawn(self, top, area, 0.35)
+		Greenery.grass(self, top + Vector3(0, 0.35, 0), area * 0.95, i + int(_seed), 2.2)
+		for b in range(2):
+			Greenery.bush(self, top + Vector3(rng.randf_range(-0.4, 0.4) * area.x, 0.35, rng.randf_range(-0.4, 0.4) * area.y), rng.randf_range(0.9, 1.5), b + i * 3 + int(_seed))
+		if minf(area.x, area.y) > 12.0:
+			Greenery.tree(self, top + Vector3(rng.randf_range(-0.3, 0.3) * area.x, 0.35, rng.randf_range(-0.3, 0.3) * area.y), 6.5, 2.6, i + int(_seed))
