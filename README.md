@@ -33,3 +33,8 @@ A futuristic open-world game, built in Godot 4 (standard version, 4.3 or newer).
 3. Walk and drive (done)
 4. Friendly editor tools: model import, hand-placed buildings, building kit (done), more to come
 5. Painterly cartoon look, day-night cycle, solarpunk metal-and-nature city (done)
+
+## New start scene (coastal)
+The game now opens in `scenes/coastal_start.tscn`: a lawn by the sea with the first modular layered building,
+real-time global illumination (SDFGI), ambient occlusion, reflections and light fog (Forward+ renderer; there is no hardware ray tracing in Godot).
+The older hill town is still in `scenes/main.tscn` and the grid city in `scenes/grid_city.tscn`. Open one and press F6 to run it.
