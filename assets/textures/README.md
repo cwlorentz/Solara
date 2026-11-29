@@ -1,0 +1,19 @@
+# Textures
+
+All textures here are from Poly Haven (polyhaven.com) and are released under CC0 (public domain),
+so they can be used freely, including in commercial games, with no credit needed.
+1K resolution, with three maps each: `albedo.jpg` (colour), `normal.jpg` (surface bumps), `rough.jpg` (shininess).
+
+| Folder | Used for |
+| --- | --- |
+| blue_metal_plate | building walls and kit pieces (riveted metal panels) |
+| corrugated_iron_03 | ribbed metal walls |
+| painted_metal_shutter | slatted metal walls |
+| worn_mossy_plasterwall | moss growing up walls |
+| asphalt_04 | roads |
+| patterned_paving | plazas and sidewalks |
+| leafy_grass | ground cover, leaf detail |
+| bark_brown_01 | tree trunks |
+
+To add more, download a texture set from polyhaven.com (choose 1K, JPG), put the diffuse, normal (GL) and roughness
+images in a new folder here named `albedo.jpg`, `normal.jpg`, `rough.jpg`.
