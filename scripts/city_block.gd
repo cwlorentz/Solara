@@ -33,16 +33,16 @@ func _ready() -> void:
 
 func _make_materials() -> void:
 	_building_mat = StandardMaterial3D.new()
-	_building_mat.albedo_color = Color(0.07, 0.07, 0.11)
-	_building_mat.roughness = 0.5
-	_building_mat.metallic = 0.3
+	_building_mat.albedo_color = Color(0.16, 0.17, 0.26)
+	_building_mat.roughness = 0.6
+	_building_mat.metallic = 0.1
 	_road_mat = StandardMaterial3D.new()
-	_road_mat.albedo_color = Color(0.03, 0.03, 0.05)
-	_road_mat.roughness = 0.25
-	_road_mat.metallic = 0.5
+	_road_mat.albedo_color = Color(0.09, 0.09, 0.13)
+	_road_mat.roughness = 0.35
+	_road_mat.metallic = 0.2
 	_line_mat = _emissive(Color(0.9, 0.9, 1.0), 1.5)
 	for c in NEON_COLORS:
-		_neon_mats.append(_emissive(c, 4.0))
+		_neon_mats.append(_emissive(c, 2.5))
 
 func _emissive(color: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
