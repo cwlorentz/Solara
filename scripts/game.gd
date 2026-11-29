@@ -13,6 +13,8 @@ const CarScript := preload("res://scripts/car.gd")
 
 @export var mouse_sensitivity: float = 0.003
 @export var enter_distance: float = 5.0
+## Walk in first person (the car is still driven from behind). Press V to switch.
+@export var first_person: bool = true
 @export var player_start := Vector3(0, 0.3, 38)
 @export var car_start := Vector3(-6, 0.3, 40)
 
@@ -45,6 +47,7 @@ func _ready() -> void:
 	add_child(_rig)
 	_cam = Camera3D.new()
 	_cam.far = 1200.0
+	_cam.near = 0.05
 	_cam.position = Vector3(0, 0, _cam_distance)
 	_rig.add_child(_cam)
 	_cam.make_current()
@@ -66,6 +69,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif event.keycode == KEY_F:
 			_toggle_car()
+		elif event.keycode == KEY_V:
+			first_person = not first_person
+			if not first_person:
+				_cam_distance = 1.0
 
 func _toggle_car() -> void:
 	if in_car:
@@ -86,6 +93,14 @@ func _toggle_car() -> void:
 
 func _process(delta: float) -> void:
 	player.yaw = _yaw
+	player.set_body_visible(not (first_person and not in_car))
+	if first_person and not in_car:
+		# First person: the camera sits at the player's eyes and the body is hidden.
+		_cam_distance = 0.0
+		_cam.position = Vector3.ZERO
+		_rig.global_position = player.global_position + Vector3(0, 1.62, 0)
+		_rig.rotation = Vector3(_pitch, _yaw, 0)
+		return
 	var target: Node3D = car if in_car else player
 	var focus := target.global_position + Vector3(0, 1.6, 0)
 	_rig.global_position = _rig.global_position.lerp(focus, 1.0 - exp(-12.0 * delta))

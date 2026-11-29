@@ -17,7 +17,7 @@ const SURFACES := {
 	"fabric": ["cotton_jersey", Color(1.0, 0.78, 0.55), 1.2, 1.0],
 	"terracotta": ["patterned_terracotta_tiling", Color(1.0, 0.85, 0.75), 1.0, 1.0],
 	"soil": ["farm_soil", Color(0.85, 0.78, 0.7), 1.2, 1.0],
-	"leaf": ["leafy_grass", Color(0.8, 1.0, 0.75), 1.0, 1.0],
+	"leaf": ["leafy_grass", Color(0.5, 0.78, 0.42), 3.0, 1.0],
 	"vine_stem": ["bark_brown_01", Color(0.9, 0.85, 0.75), 2.0, 1.0],
 }
 
@@ -44,10 +44,65 @@ static func _pbr(key: String) -> StandardMaterial3D:
 	_cache[key] = m
 	return m
 
+static func _solar_tex() -> ImageTexture:
+	# Monocrystalline cells: dark blue squares with silver bus bars and a pale frame line.
+	var w := 600
+	var h := 1000
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.78, 0.8, 0.82))
+	var cols := 6
+	var rows := 10
+	var cw := float(w) / cols
+	var ch := float(h) / rows
+	for cy in rows:
+		for cx in cols:
+			var x0 := int(cx * cw + 6)
+			var y0 := int(cy * ch + 6)
+			var x1 := int((cx + 1) * cw - 6)
+			var y1 := int((cy + 1) * ch - 6)
+			for y in range(y0, y1):
+				for x in range(x0, x1):
+					var shade := 0.10 + 0.05 * sin(float(x) * 0.2 + cy) * 0.5 + 0.03 * float((x * 7 + y * 13) % 5) / 5.0
+					img.set_pixel(x, y, Color(shade * 0.5, shade * 0.9, shade * 2.4))
+			for bx in [0.33, 0.66]:
+				var xb := int(x0 + (x1 - x0) * bx)
+				for y in range(y0, y1):
+					img.set_pixel(xb, y, Color(0.75, 0.78, 0.8))
+					img.set_pixel(xb + 1, y, Color(0.75, 0.78, 0.8))
+			for gx in range(x0, x1, 14):
+				for y in range(y0, y1):
+					img.set_pixel(gx, y, Color(0.45, 0.5, 0.6))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
 static func _special(key: String) -> StandardMaterial3D:
 	if _cache.has(key):
 		return _cache[key]
 	var m := StandardMaterial3D.new()
+	if key == "solar":
+		m.albedo_texture = _solar_tex()
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(0.9, 0.9, 0.9)
+		m.roughness = 0.2
+		m.metallic = 0.5
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		_cache[key] = m
+		return m
+	if key == "lily":
+		m.albedo_color = Color(0.35, 0.7, 0.3)
+		m.albedo_texture = load(TEX + "leafy_grass/albedo.jpg")
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3.ONE * 2.0
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.roughness = 0.4
+		_cache[key] = m
+		return m
+	if key == "petal" or key == "pollen":
+		m.albedo_color = Color(1.0, 0.7, 0.8) if key == "petal" else Color(1.0, 0.85, 0.3)
+		m.roughness = 0.5
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_cache[key] = m
+		return m
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if key == "glass":
 		m.albedo_color = Color(0.7, 0.92, 0.95, 0.3)
@@ -70,5 +125,5 @@ static func apply(root: Node) -> void:
 			var nm := src.resource_name
 			if SURFACES.has(nm):
 				mi.set_surface_override_material(s, _pbr(nm))
-			elif nm == "glass" or nm == "water":
+			elif nm in ["glass", "water", "solar", "lily", "petal", "pollen"]:
 				mi.set_surface_override_material(s, _special(nm))

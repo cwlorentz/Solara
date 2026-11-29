@@ -45,6 +45,9 @@ func _ready() -> void:
 	visor.material_override = visor_mat
 	_visual.add_child(visor)
 
+func set_body_visible(v: bool) -> void:
+	_visual.visible = v
+
 # Lets the player climb small lips (stair tops, door sills) up to STEP_HEIGHT.
 const STEP_HEIGHT := 0.4
 

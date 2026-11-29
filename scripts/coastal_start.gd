@@ -4,17 +4,24 @@ extends Node3D
 ## Start area for the coastal solarpunk city: a lawn, a stretch of sea, and the first modular
 ## layered building (assets/models/coastal/layered_a.glb) with its real textures and props.
 
-const BUILDING := "res://assets/models/coastal/layered_a.glb"
+# The example buildings made with the modular kit (name, file, position on the lawn).
+const BUILDINGS := [
+	["LayeredBuilding", "res://assets/models/coastal/layered_a.glb", Vector3(0, 0, 0)],
+	["RoundTower", "res://assets/models/coastal/tower_a.glb", Vector3(-24, 0, -16)],
+	["DomeHouse", "res://assets/models/coastal/dome_house_a.glb", Vector3(-26, 0, 12)],
+]
 const GRASS := "res://assets/textures/leafy_grass/"
 
 func _ready() -> void:
 	_ground()
 	_sea()
-	var b: Node3D = (load(BUILDING) as PackedScene).instantiate()
-	b.name = "LayeredBuilding"
-	add_child(b)
-	CoastalMaterials.apply(b)
-	CoastalProps.apply(b)
+	for d in BUILDINGS:
+		var b: Node3D = (load(d[1]) as PackedScene).instantiate()
+		b.name = d[0]
+		b.position = d[2]
+		add_child(b)
+		CoastalMaterials.apply(b)
+		CoastalProps.apply(b)
 
 func _ground() -> void:
 	var body := StaticBody3D.new()

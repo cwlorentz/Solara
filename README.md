@@ -38,3 +38,10 @@ A futuristic open-world game, built in Godot 4 (standard version, 4.3 or newer).
 The game now opens in `scenes/coastal_start.tscn`: a lawn by the sea with the first modular layered building,
 real-time global illumination (SDFGI), ambient occlusion, reflections and light fog (Forward+ renderer; there is no hardware ray tracing in Godot).
 The older hill town is still in `scenes/main.tscn` and the grid city in `scenes/grid_city.tscn`. Open one and press F6 to run it.
+
+## First person, example buildings and the kit
+- You now walk in first person (press V to switch to third person). The car is still driven from behind.
+- Three example buildings sit on the lawn: a layered house (`layered_a`), a smooth round tower (`tower_a`) and a round dome house with a curved outside stair (`dome_house_a`).
+- They are made by the Blender scripts in `tools/blender` (`modkit.py` square pieces, `roundkit.py` curved and domed pieces).
+- Real models (rocks, gutters, pipes, planters, ferns, barrels) come from Poly Haven (CC0) in `assets/models/polyhaven`.
+- Skywalks: buildings only carry invisible `SOCKET_...` snap points. Nothing is built on the walls.
