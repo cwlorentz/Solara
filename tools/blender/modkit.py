@@ -56,6 +56,8 @@ def make_materials():
     material("fabric", (0.85, 0.5, 0.2), double=True)
     material("glow", (1.0, 0.8, 0.45), 0.5, emit=(1.0, 0.7, 0.3))
     material("white", (0.85, 0.85, 0.82))
+    material("water", (0.2, 0.55, 0.7), 0.05)
+    material("barrel", (0.42, 0.3, 0.2), 0.8)
 
 class Builder:
     """Collects boxes, cylinders and spheres into one mesh with several materials."""
@@ -148,13 +150,16 @@ def rrect(w, d, r, seg=5):
 S = None
 D = None
 SOCKETS = []
+PROPS = []   # free Poly Haven models placed in Godot: (kind, (x,y,z), height_m)
+USE_PROPS = True
 
 def new_scene():
-    global S, D, SOCKETS
+    global S, D, SOCKETS, PROPS
     bpy.ops.wm.read_factory_settings(use_empty=True)
     make_materials()
     S, D = Builder(), Builder()
     SOCKETS = []
+    PROPS = []
 
 # --------------------------------------------------------------------------
 # Walls
@@ -391,6 +396,9 @@ def shrub(x, y, z, r):
         D.sphere((x + RNG.uniform(-r, r) * 0.5, y + RNG.uniform(-r, r) * 0.5, z + r * (0.6 + 0.2 * i)), r * RNG.uniform(0.6, 0.9), "leaf", (1, 1, 0.85), 6)
 
 def pot(x, y, z, r=0.28, h=0.4, plant=True):
+    if USE_PROPS:
+        PROPS.append(("potted_plant" if plant else "planter_pot_clay", (x, y, z), (2.2 * h + 0.25) if plant else h))
+        return
     D.cyl((x, y, z + h / 2), r, h, "terracotta", 12, r2=r * 0.75)
     D.cyl((x, y, z + h - 0.02), r * 0.9, 0.04, "soil", 12)
     if plant:
@@ -456,6 +464,32 @@ def downspout(x, y, z_top, z_bottom, nx, ny):
     while z > z_bottom + 0.3:
         D.box((x + nx * 0.06, y + ny * 0.06, z), (0.14 if nx == 0 else 0.1, 0.14 if ny == 0 else 0.1, 0.05), "metal")
         z -= 1.1
+
+def barrel(x, y, z, r=0.42, h=1.05, tap_dir=(0, -1)):
+    """Rain barrel: staved body, metal hoops, lid with an inlet hole and a tap."""
+    if USE_PROPS:
+        PROPS.append(("wine_barrel_01", (x, y, z), h))
+        D.cyl((x, y, z + h + 0.02), 0.09, 0.03, "water", 10)   # water visible at the inlet
+        D.tube((x + tap_dir[0] * r, y + tap_dir[1] * r, z + 0.3), (x + tap_dir[0] * (r + 0.14), y + tap_dir[1] * (r + 0.14), z + 0.3), 0.025, "metal", 6)
+        return
+    D.cyl((x, y, z + h / 2), r, h, "barrel", 16, r2=r * 0.92)
+    for k in (0.2, 0.8):
+        D.cyl((x, y, z + h * k), r * (1.0 + 0.02 - 0.06 * k * 0), 0.06, "metal", 16)
+    D.cyl((x, y, z + h + 0.02), r * 0.93, 0.05, "wood", 16)
+    D.cyl((x, y, z + h + 0.05), 0.09, 0.03, "water", 10)
+    D.tube((x + tap_dir[0] * r, y + tap_dir[1] * r, z + 0.3), (x + tap_dir[0] * (r + 0.14), y + tap_dir[1] * (r + 0.14), z + 0.3), 0.025, "metal", 6)
+
+def rain_pool(cx, cy, w, d, rim_h=0.55, r=0.7):
+    """Low rounded rain-water pool with a rim you can sit on, and a water surface."""
+    S.rprism(cx, cy, w, d, r, 0.0, rim_h - 0.2, "concrete")
+    pts = rrect(w - 0.1, d - 0.1, r)
+    for i in range(len(pts)):
+        a = pts[i]; b = pts[(i + 1) % len(pts)]
+        S.tube((cx + a[0], cy + a[1], rim_h - 0.1), (cx + b[0], cy + b[1], rim_h - 0.1), 0.17, "concrete", 8)
+        S.sphere((cx + a[0], cy + a[1], rim_h - 0.1), 0.17, "concrete", segs=8)
+    D.rprism(cx, cy, w - 0.4, d - 0.4, max(r - 0.2, 0.2), rim_h - 0.24, rim_h - 0.18, "water")
+    for k in range(3):
+        D.cyl((cx - w * 0.2 + k * 0.5, cy + (k - 1) * 0.3, rim_h - 0.08), 0.18, 0.02, "leaf", 8)
 
 def sloped_roof(cx, cy, z_top, low_side="n", drop=0.1):
     """Roof slab cell whose top slopes toward `low_side` (for drainage)."""
@@ -568,6 +602,21 @@ def dome_pod(cx, cy, z, radius=1.8, drum_h=2.3, door_dir=(0, 1)):
         # end caps
         return
     ring(S, z, z + drum_h, th0, sweep, 24, "concrete")
+    # flared cove at the base of the drum so it grows out of the floor slab (not across the door gap)
+    cove_w = 0.22
+    cprof = []
+    bmc = S.bm
+    for i in range(7):
+        a = i / 6 * math.pi / 2
+        cprof.append((radius + cove_w * (1 - math.sin(a)), z + 0.55 * (1 - math.cos(a))))
+    pts = [bmc.verts.new((cx + rr * math.cos(th0), cy + rr * math.sin(th0), zz)) for rr, zz in cprof]
+    pts += [bmc.verts.new((cx + (radius - 0.1) * math.cos(th0), cy + (radius - 0.1) * math.sin(th0), z + 0.55)),
+            bmc.verts.new((cx + (radius - 0.1) * math.cos(th0), cy + (radius - 0.1) * math.sin(th0), z))]
+    ced = [bmc.edges.new((pts[i], pts[(i + 1) % len(pts)])) for i in range(len(pts))]
+    rc = bmesh.ops.spin(bmc, geom=pts + ced, cent=(cx, cy, 0), axis=(0, 0, 1), angle=sweep, steps=24, use_merge=False, use_duplicate=False)
+    for e in rc["geom_last"]:
+        if isinstance(e, bmesh.types.BMFace):
+            e.material_index = S._mi("concrete")
     # lintel over the door
     ring(S, z + 2.3, z + drum_h, th0 - 2 * gap, 2 * gap, 4, "concrete") if drum_h > 2.3 else None
     # dome shell as a spun profile
@@ -578,7 +627,7 @@ def dome_pod(cx, cy, z, radius=1.8, drum_h=2.3, door_dir=(0, 1)):
         a = i / steps * math.pi / 2
         outer.append((radius + 0.1) * math.cos(a)),
     prof = []
-    R = radius + 0.12
+    R = radius + 0.03
     top = z + drum_h
     for i in range(steps + 1):
         a = i / steps * (math.pi / 2)
@@ -593,6 +642,16 @@ def dome_pod(cx, cy, z, radius=1.8, drum_h=2.3, door_dir=(0, 1)):
         if isinstance(e, bmesh.types.BMFace):
             e.material_index = S._mi("concrete")
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+    # rounded eave ring wrapping the drum/dome seam, so the two read as one piece
+    ring_prof = []
+    for i in range(10):
+        a = i / 10 * math.tau
+        ring_prof.append(bm.verts.new((cx + (R + 0.07 + 0.13 * math.cos(a)), cy, top - 0.02 + 0.13 * math.sin(a))))
+    red = [bm.edges.new((ring_prof[i], ring_prof[(i + 1) % 10])) for i in range(10)]
+    rr_ = bmesh.ops.spin(bm, geom=ring_prof + red, cent=(cx, cy, 0), axis=(0, 0, 1), angle=math.tau, steps=24, use_merge=True)
+    for e in rr_["geom_last"]:
+        if isinstance(e, bmesh.types.BMFace):
+            e.material_index = S._mi("concrete")
     # oculus glass and a small finial
     S.box((cx, cy, top + R * 0.7 - 0.02), (0.7, 0.7, 0.06), "glass")
     # a round window band in the drum (opposite the door)
@@ -675,6 +734,7 @@ def room_furnish(cx, cy, z, kind, corner=(1, 1)):
 # --------------------------------------------------------------------------
 # Assembly: one layered building
 # --------------------------------------------------------------------------
+BEVEL_W = 0.08
 FLOORS = {
     0: {(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)},
     1: {(0, 0), (1, 0), (0, 1), (1, 1)},
@@ -694,8 +754,8 @@ def exterior_override():
         (1, 1, 0, "e"): [bdoor(0.0)],
         (1, 0, 1, "n"): [bdoor(0.0)],
         (1, 1, 1, "n"): [door(-1.45, 0.9, 2.3, "bdoor")],
-        (1, 0, 0, "w"): [skydoor(0.0)],
-        (2, 0, 1, "w"): [skydoor(0.0)],
+        (1, 0, 0, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
+        (2, 0, 1, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
         (2, 0, 1, "e"): [bdoor(0.0)],
         (2, 0, 0, "e"): [],
     }
@@ -763,7 +823,7 @@ def build_layered(rng_seed=3):
                 wall(wx, wy, axis, z0, hgt, holes, outv, exterior=True)
     # --- pod (dome room) on floor 2 over cell (1,0), door opening north to the terrace ---------
     px, py = cc(*POD)
-    dome_pod(px, py, 2 * H, 1.85, 2.3, (0, 1))
+    dome_pod(px, py, 2 * H, 1.88, 2.3, (0, 1))
     # pod interior
     pot(px - 0.9, py - 0.6, 2 * H, 0.3, 0.5)
     D.cyl((px, py, 2 * H + 0.2), 0.6, 0.4, "wood", 16)
@@ -772,8 +832,14 @@ def build_layered(rng_seed=3):
     balcony(-4.0, 2.0, H, "n", 2.6, 1.5)             # F1 north of cell (0,1)
     balcony(-1.45, 2.0 - 0.0, H, "n", 1.4, 1.5)      # F1 north of the stair-well corridor
     # --- skywalk sockets -----------------------------------------------------------------------
-    skywalk_stub(-6.0, -2.0, H, (-1, 0), "SOCKET_F1_west_A")
-    skywalk_stub(-6.0, 2.0, 2 * H, (-1, 0), "SOCKET_F2_west_B")
+    # Optional skywalk snap points: invisible markers only, nothing built on the walls.
+    # Each sits on the outer wall face at floor level and points outward.
+    for nm, x, y, zz, d in (
+        ("SOCKET_F1_west", -6.0, -2.0, H, (-1, 0)), ("SOCKET_F2_west", -6.0, 2.0, 2 * H, (-1, 0)),
+        ("SOCKET_F1_north", -4.0, 4.0, H, (0, 1)), ("SOCKET_F0_south", -4.0, -4.0, 0.0, (0, -1)),
+        ("SOCKET_F1_east_terrace", 6.0, 0.0, H, (1, 0)), ("SOCKET_F3_roof_west", -6.0, 0.0, 3 * H, (-1, 0)),
+    ):
+        SOCKETS.append((nm, (x + d[0] * WALL / 2, y + d[1] * WALL / 2, zz), d))
 
     # --- terraces (open roofs) -----------------------------------------------------------------
     # east terrace (floor 1 level) over cells (2,0),(2,1)
@@ -782,7 +848,7 @@ def build_layered(rng_seed=3):
     planter_bed(5.5, -1.0, H, 0.5, 2.4, 0.45)
     planter_bed(4.0, -3.6, H, 3.0, 0.5, 0.45)
     solar_fan_set(3.8, -1.2, H, panels=2)
-    pot(2.6, 0.8, H); pot(3.2, 0.5, H, 0.22, 0.35)
+    pot(3.4, 0.3, H, 0.22, 0.35)
     D.box((4.6, 0.0, H + 0.45), (1.0, 1.0, 0.04), "wood"); D.cyl((4.6, 0.0, H + 0.22), 0.1, 0.44, "metal", 8)
     # terrace over (1,1) at floor 2 level (north of the dome pod)
     rail_rect(-2.0, 0.0, 2.0, 4.0, 2 * H, skip=("w", "s"))
@@ -791,10 +857,21 @@ def build_layered(rng_seed=3):
     pot(-1.5, 1.2, 2 * H); pot(-0.8, 0.6, 2 * H, 0.22, 0.35)
     # drain grate and downspout from this terrace down to the east terrace
     D.box((1.0, 0.9, 2 * H + 0.01), (0.5, 0.3, 0.02), "metal")
-    downspout(2.0, 1.2, 2 * H - 0.2, H, 1, 0)
+    downspout(2.0, 0.9, 2 * H - 0.2, H + 1.1, 1, 0)
+    barrel(2.5, 0.9, H, 0.36, 1.05, (0, -1))
+    gutter(2.0, 0.1, 2.0, 1.7, 2 * H - 0.1)
     # --- main roof (floor 3 level): gutter on the low (west) edge + downspout, solar + fans ----------
     gutter(-6.15, -4.0, -6.15, 4.0, 3 * H - 0.14)
-    downspout(-6.1, 3.85, 3 * H - 0.2, 0.0, -1, 0)
+    downspout(-6.1, 3.85, 3 * H - 0.2, 1.1, -1, 0)
+    barrel(-6.52, 3.85, 0.0, 0.45, 1.05, (0, -1))
+    # east terrace roof water: gutter on its east edge, one downspout into a barrel, one into a rain pool
+    gutter(6.2, -3.9, 6.2, 3.9, H - 0.1)
+    downspout(6.2, -3.6, H - 0.2, 1.1, 1, 0)
+    barrel(6.62, -3.6, 0.0, 0.45, 1.05, (0, -1))
+    downspout(6.2, 3.4, H - 0.2, 0.75, 1, 0)
+    rain_pool(8.0, 3.3, 3.1, 2.4)
+    D.tube((6.62, -3.1, 0.3), (7.4, -1.8, 0.1), 0.04, "metal", 6)
+    D.tube((7.4, -1.8, 0.1), (7.9, 2.0, 0.1), 0.04, "metal", 6)
     solar_fan_set(-4.0, -2.4, 3 * H - 0.12, panels=3)
     greenhouse(-3.8, 2.4, 3 * H - 0.12, 3.2, 2.2, 2.0, "s")
     for k in range(3):
@@ -844,7 +921,20 @@ def finish(name="layered_a"):
         o.select_set(True)
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.shade_auto_smooth(angle=math.radians(35))
+    # soften hard corners (wall/roof/slab edges) on the main structure
+    bev = so.modifiers.new("soften", "BEVEL")
+    bev.width = BEVEL_W
+    bev.segments = 3
+    bev.limit_method = "ANGLE"
+    bev.angle_limit = math.radians(40)
     build_ramps(root)
+    for (kind, pos, hgt) in PROPS:
+        e = bpy.data.objects.new("PROP_" + kind, None)
+        bpy.context.collection.objects.link(e)
+        e.location = pos
+        e.scale = (hgt, hgt, hgt)
+        e.rotation_euler = (0, 0, RNG.uniform(0, math.tau))
+        e.parent = root
     for (nm, pos, dr) in SOCKETS:
         e = bpy.data.objects.new(nm, None)
         bpy.context.collection.objects.link(e)
