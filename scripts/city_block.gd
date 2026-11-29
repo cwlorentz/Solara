@@ -101,4 +101,5 @@ func _build_streetlights() -> void:
 			light.light_color = col
 			light.light_energy = 3.0
 			light.omni_range = 22.0
+			light.add_to_group("night_lights")
 			add_child(light)

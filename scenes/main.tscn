@@ -1,9 +1,16 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
 [ext_resource type="Script" path="res://scripts/asset_showcase.gd" id="3_showcase"]
 [ext_resource type="Script" path="res://scripts/building.gd" id="4_building"]
+[ext_resource type="Script" path="res://scripts/day_night.gd" id="5_daynight"]
+[ext_resource type="PackedScene" path="res://scenes/kit/wall_block.tscn" id="6_wall"]
+[ext_resource type="PackedScene" path="res://scenes/kit/roof_cap.tscn" id="7_roof"]
+[ext_resource type="PackedScene" path="res://scenes/kit/balcony.tscn" id="8_balcony"]
+[ext_resource type="PackedScene" path="res://scenes/kit/rooftop_tank.tscn" id="9_tank"]
+[ext_resource type="PackedScene" path="res://scenes/kit/antenna.tscn" id="10_antenna"]
+[ext_resource type="PackedScene" path="res://scenes/kit/sign_panel.tscn" id="11_sign"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sky_top_color = Color(0.05, 0.03, 0.2, 1)
@@ -45,36 +52,84 @@ script = ExtResource("3_showcase")
 [node name="Building1" type="StaticBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, -22)
 script = ExtResource("4_building")
+style = 0
 size = Vector3(22, 32, 23)
+wall_color = Color(0.93, 0.86, 0.72, 1)
 neon_color = Color(1, 0.1, 0.6, 1)
-window_bands = 3
 sign_color = Color(0.1, 0.9, 1, 1)
 
 [node name="Building2" type="StaticBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, -22)
 script = ExtResource("4_building")
-size = Vector3(24, 24, 22)
+style = 1
+size = Vector3(24, 36, 22)
+wall_color = Color(0.98, 0.78, 0.7, 1)
 neon_color = Color(0.1, 0.9, 1, 1)
-window_bands = 4
 sign_color = Color(1, 0.6, 0.1, 1)
 
 [node name="Building3" type="StaticBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, 22)
 script = ExtResource("4_building")
+style = 2
 size = Vector3(21, 42, 25)
+wall_color = Color(0.72, 0.88, 0.84, 1)
 neon_color = Color(0.6, 0.2, 1, 1)
-window_bands = 5
 sign_color = Color(0.2, 1, 0.5, 1)
 
 [node name="Building4" type="StaticBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, 22)
 script = ExtResource("4_building")
-size = Vector3(25, 18, 23)
+style = 4
+size = Vector3(22, 28, 22)
+wall_color = Color(0.78, 0.74, 0.95, 1)
 neon_color = Color(1, 0.6, 0.1, 1)
-window_bands = 2
 sign_color = Color(1, 0.1, 0.6, 1)
+
+[node name="Shop1" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 70, 0, -20)
+script = ExtResource("4_building")
+style = 3
+size = Vector3(24, 8, 16)
+wall_color = Color(0.95, 0.9, 0.7, 1)
+neon_color = Color(1, 0.3, 0.6, 1)
+sign_color = Color(0.1, 0.9, 1, 1)
+
+[node name="KitDemo" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 70, 0, 20)
+
+[node name="Floor1" parent="KitDemo" instance=ExtResource("6_wall")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="Floor2" parent="KitDemo" instance=ExtResource("6_wall")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, 0)
+wall_color = Color(0.72, 0.88, 0.84, 1)
+[node name="Floor3" parent="KitDemo" instance=ExtResource("6_wall")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 0)
+wall_color = Color(0.98, 0.78, 0.7, 1)
+[node name="Roof" parent="KitDemo" instance=ExtResource("7_roof")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12, 0)
+
+[node name="Balcony" parent="KitDemo" instance=ExtResource("8_balcony")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 7)
+
+[node name="Tank" parent="KitDemo" instance=ExtResource("9_tank")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 13, -3)
+
+[node name="Antenna" parent="KitDemo" instance=ExtResource("10_antenna")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 13, 4)
+
+[node name="Sign" parent="KitDemo" instance=ExtResource("11_sign")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 6.5)
+glow_color = Color(0.1, 0.9, 1, 1)
+[node name="Sun" type="DirectionalLight3D" parent="."]
+light_energy = 0.0
+shadow_enabled = true
+directional_shadow_max_distance = 160.0
 
 [node name="Moon" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866, 0.25, -0.433, 0, 0.866, 0.5, 0.5, -0.433, 0.75, 0, 40, 0)
 light_color = Color(0.55, 0.6, 1, 1)
 light_energy = 0.7
+
+[node name="DayNight" type="Node" parent="."]
+script = ExtResource("5_daynight")
