@@ -53,7 +53,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= event.relative.x * mouse_sensitivity
 		_pitch = clampf(_pitch - event.relative.y * mouse_sensitivity, -1.2, 0.5)
 	elif event is InputEventMouseButton and event.pressed:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		# Don't grab the mouse back while the debug panel is open.
+		var dn := get_node_or_null("DayNight")
+		if dn == null or not dn.get("panel_open"):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
