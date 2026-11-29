@@ -1,0 +1,75 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/fly_camera.gd" id="1_cam"]
+
+[sub_resource type="Environment" id="Environment_night"]
+background_mode = 1
+background_color = Color(0.02, 0.01, 0.06, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.25, 0.2, 0.5, 1)
+ambient_light_energy = 0.6
+tonemap_mode = 3
+glow_enabled = true
+glow_intensity = 1.2
+glow_bloom = 0.15
+fog_enabled = true
+fog_light_color = Color(0.12, 0.05, 0.25, 1)
+fog_density = 0.004
+
+[sub_resource type="StandardMaterial3D" id="Mat_ground"]
+albedo_color = Color(0.05, 0.05, 0.08, 1)
+roughness = 0.35
+metallic = 0.4
+
+[sub_resource type="PlaneMesh" id="Plane_ground"]
+material = SubResource("Mat_ground")
+size = Vector2(200, 200)
+
+[sub_resource type="StandardMaterial3D" id="Mat_neon_pink"]
+albedo_color = Color(1, 0.1, 0.6, 1)
+emission_enabled = true
+emission = Color(1, 0.1, 0.6, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_neon_cyan"]
+albedo_color = Color(0.1, 0.9, 1, 1)
+emission_enabled = true
+emission = Color(0.1, 0.9, 1, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="BoxMesh" id="Box_test"]
+size = Vector3(2, 6, 2)
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_night")
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+mesh = SubResource("Plane_ground")
+
+[node name="TestPillarPink" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 3, -10)
+mesh = SubResource("Box_test")
+surface_material_override/0 = SubResource("Mat_neon_pink")
+
+[node name="TestPillarCyan" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 3, -10)
+mesh = SubResource("Box_test")
+surface_material_override/0 = SubResource("Mat_neon_cyan")
+
+[node name="PinkLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 4, -8)
+light_color = Color(1, 0.1, 0.6, 1)
+light_energy = 6.0
+omni_range = 14.0
+
+[node name="CyanLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 4, -8)
+light_color = Color(0.1, 0.9, 1, 1)
+light_energy = 6.0
+omni_range = 14.0
+
+[node name="FlyCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9659, 0.2588, 0, -0.2588, 0.9659, 0, 4, 8)
+script = ExtResource("1_cam")
