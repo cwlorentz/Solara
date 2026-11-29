@@ -40,7 +40,7 @@ func _ready() -> void:
 	_rig.top_level = true
 	add_child(_rig)
 	_cam = Camera3D.new()
-	_cam.far = 600.0
+	_cam.far = 1200.0
 	_cam.position = Vector3(0, 0, _cam_distance)
 	_rig.add_child(_cam)
 	_cam.make_current()

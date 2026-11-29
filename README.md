@@ -17,6 +17,8 @@ A futuristic open-world game, built in Godot 4 (standard version, 4.3 or newer).
 ## Building the world by hand
 - **Buildings:** in the Scene panel click **+**, search "Building", add it. Move it in the 3D view and change its size, colors, window bands and sign in the Inspector. Copy one with Ctrl+D.
 - **Solarpunk look:** buildings are textured metal with moss, vines and roof gardens. Each Building has Wall Look, Moss Growth, Roof Garden, Vines and Conduits settings. Textures are free CC0 from Poly Haven (see `assets/textures/README.md`).
+- **The city:** a 4x4 grid of blocks. The middle four are hand-placed; `CityGenerator` fills the other lots with a varied skyline (change its Seed for a different city) and links tall neighbours with skybridges. An elevated `Monorail` loop with a moving train circles the middle blocks. Roads have dashed lanes, bike lanes and crosswalks.
+- **Roof and shop extras:** each Building can have a wind turbine, solar roof panels and a neon sign with text (Signage Text).
 - **Nature nodes:** `SolarTree`, `GrassPatch`, `Waterfall` and `Cable` can be added with Add Node.
 - **Getting around the tall city:** kit pieces `Skybridge` (walkable, with a garden), `WalkwayRing` (a walkway around a tower) and `Ramp` link buildings at different heights. A ramp on the west side of the tall tower leads up to its walkway.
 - **Building styles:** each Building has a Style (box, stepped, tower, shop, round).
