@@ -29,11 +29,13 @@ func _ready() -> void:
 	player.name = "Player"
 	player.position = Vector3(0, 0.1, 0)
 	add_child(player)
+	player.add_to_group("traffic_obstacle")
 
 	car = CarScript.new()
 	car.name = "Car"
 	car.position = Vector3(3.5, 0.1, -12)
 	add_child(car)
+	car.add_to_group("traffic_obstacle")
 
 	_rig = Node3D.new()
 	_rig.name = "CameraRig"

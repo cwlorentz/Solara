@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=27 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
@@ -7,6 +7,8 @@
 [ext_resource type="Script" path="res://scripts/day_night.gd" id="5_daynight"]
 [ext_resource type="Script" path="res://scripts/city_generator.gd" id="21_gen"]
 [ext_resource type="Script" path="res://scripts/monorail.gd" id="22_mono"]
+[ext_resource type="Script" path="res://scripts/traffic.gd" id="23_traffic"]
+[ext_resource type="Script" path="res://scripts/pedestrians.gd" id="24_peds"]
 [ext_resource type="PackedScene" path="res://scenes/kit/wall_block.tscn" id="6_wall"]
 [ext_resource type="PackedScene" path="res://scenes/kit/roof_cap.tscn" id="7_roof"]
 [ext_resource type="PackedScene" path="res://scenes/kit/balcony.tscn" id="8_balcony"]
@@ -210,6 +212,12 @@ script = ExtResource("21_gen")
 
 [node name="Monorail" type="Node3D" parent="."]
 script = ExtResource("22_mono")
+
+[node name="Traffic" type="Node3D" parent="."]
+script = ExtResource("23_traffic")
+
+[node name="Pedestrians" type="Node3D" parent="."]
+script = ExtResource("24_peds")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 light_energy = 0.0
