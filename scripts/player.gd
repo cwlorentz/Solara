@@ -45,6 +45,25 @@ func _ready() -> void:
 	visor.material_override = visor_mat
 	_visual.add_child(visor)
 
+# Lets the player climb small lips (stair tops, door sills) up to STEP_HEIGHT.
+const STEP_HEIGHT := 0.4
+
+func _step_up() -> void:
+	if not is_on_floor():
+		return
+	var horiz := Vector3(velocity.x, 0, velocity.z)
+	if horiz.length() < 0.1:
+		return
+	var motion := horiz.normalized() * 0.15
+	if not test_move(global_transform, motion):
+		return
+	var raised := global_transform.translated(Vector3.UP * STEP_HEIGHT)
+	if test_move(global_transform, Vector3.UP * STEP_HEIGHT):
+		return
+	if test_move(raised, motion):
+		return
+	global_position.y += STEP_HEIGHT
+
 func _physics_process(delta: float) -> void:
 	if not active:
 		return
@@ -68,6 +87,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= gravity * delta
 
+	_step_up()
 	move_and_slide()
 
 	# Turn the visible character toward the direction of travel.
