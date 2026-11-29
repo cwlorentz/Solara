@@ -58,11 +58,15 @@ def make_materials():
     material("white", (0.85, 0.85, 0.82))
     material("water", (0.2, 0.55, 0.7), 0.05)
     material("barrel", (0.42, 0.3, 0.2), 0.8)
+    material("lily", (0.25, 0.55, 0.2), 0.5, double=True)
+    material("petal", (0.95, 0.6, 0.75), 0.6, double=True)
+    material("pollen", (0.95, 0.8, 0.2), 0.6)
 
 class Builder:
     """Collects boxes, cylinders and spheres into one mesh with several materials."""
     def __init__(self):
         self.bm = bmesh.new()
+        self.bm.loops.layers.uv.verify()
         self.names = []
 
     def _mi(self, mat):
@@ -112,6 +116,11 @@ class Builder:
         f = self.bm.faces.new(v)
         f.material_index = self._mi(mat)
 
+    def tri(self, p0, p1, p2, mat):
+        v = [self.bm.verts.new(p) for p in (p0, p1, p2)]
+        f = self.bm.faces.new(v)
+        f.material_index = self._mi(mat)
+
     def poly_prism(self, pts, z0, z1, mat, cx=0.0, cy=0.0):
         n = len(pts)
         bot = [self.bm.verts.new((x + cx, y + cy, z0)) for x, y in pts]
@@ -150,6 +159,9 @@ def rrect(w, d, r, seg=5):
 S = None
 D = None
 SOCKETS = []
+WIN_ROUND = []
+WIN_RECTS = []   # every exterior window/door hole, so vines and planters know where they are
+KITS = []   # real modelled parts (Poly Haven kits) placed in Godot
 PROPS = []   # free Poly Haven models placed in Godot: (kind, (x,y,z), height_m)
 USE_PROPS = True
 
@@ -160,6 +172,8 @@ def new_scene():
     S, D = Builder(), Builder()
     SOCKETS = []
     PROPS = []
+    WIN_RECTS.clear()
+    KITS.clear()
 
 # --------------------------------------------------------------------------
 # Walls
@@ -186,6 +200,10 @@ def wall(px, py, axis, z0, height, holes, out, exterior=True, door_leaf=True):
     put(cur, CELL / 2, 0, height)
     for h in holes:
         trim(px, py, axis, z0, h, out, exterior, door_leaf)
+        if exterior:
+            base = px if axis == "x" else py
+            WIN_RECTS.append(dict(axis=axis, plane=(py if axis == "x" else px), u0=base + h["u0"], u1=base + h["u1"],
+                                  z0=z0 + h["v0"], z1=z0 + h["v1"], kind=h.get("kind", "win"), out=out))
 
 def pos_on(px, py, axis, u, z, off=0.0, out=1):
     if axis == "x":
@@ -397,7 +415,7 @@ def shrub(x, y, z, r):
 
 def pot(x, y, z, r=0.28, h=0.4, plant=True):
     if USE_PROPS:
-        PROPS.append(("potted_plant" if plant else "planter_pot_clay", (x, y, z), (2.2 * h + 0.25) if plant else h))
+        PROPS.append(("potted_plant_01" if plant else "planter_pot_clay", (x, y, z), (2.2 * h + 0.25) if plant else h, None))
         return
     D.cyl((x, y, z + h / 2), r, h, "terracotta", 12, r2=r * 0.75)
     D.cyl((x, y, z + h - 0.02), r * 0.9, 0.04, "soil", 12)
@@ -416,59 +434,137 @@ def planter_bed(cx, cy, z, w, d, h, density=5):
         else:
             shrub(cx + RNG.uniform(-0.05, 0.05), cy + t * (d - 0.3), z + h, 0.22)
 
+def _blocked(x, y, z, nx, ny, m=0.25):
+    """True if a point on the wall plane sits on or near a window or door."""
+    for r in WIN_RECTS:
+        if r["axis"] == "x" and ny != 0 and abs(y - r["plane"]) < 0.6:
+            if r["u0"] - m < x < r["u1"] + m and r["z0"] - m < z < r["z1"] + m:
+                return True
+        if r["axis"] == "y" and nx != 0 and abs(x - r["plane"]) < 0.6:
+            if r["u0"] - m < y < r["u1"] + m and r["z0"] - m < z < r["z1"] + m:
+                return True
+    return False
+
+def _leaf(c, t, n, s, ang, mat="leaf"):
+    """One ivy-like leaf: a pointed heart shape with a fold along the midrib, lying on the wall."""
+    outline = [(0, 1.0), (0.38, 0.62), (0.62, 0.35), (0.5, -0.05), (0.18, -0.35), (0, -0.55),
+               (-0.18, -0.35), (-0.5, -0.05), (-0.62, 0.35), (-0.38, 0.62)]
+    ca, sa = math.cos(ang), math.sin(ang)
+    verts = []
+    for (u, v) in outline:
+        uu, vv = u * s, v * s
+        ru, rv = uu * ca - vv * sa, uu * sa + vv * ca
+        fold = abs(u) * 0.35 * s
+        verts.append(c + t * ru + Vector((0, 0, rv)) + n * fold)
+    mid = c + n * 0.0
+    for i in range(len(verts)):
+        D.tri(mid, verts[i], verts[(i + 1) % len(verts)], mat)
+
 def vine(x, y, z0, nx, ny, length, grow=1, rng=None, sway=0.18):
-    """A climbing (grow=1) or hanging (grow=-1) vine against a wall. (nx,ny) points out of the wall."""
+    """A climbing (grow=1) or hanging (grow=-1) vine against a wall: a woody main stem that wanders,
+    side shoots with tendrils, and ivy-shaped leaves on short stalks. Never covers windows or doors:
+    it slides sideways to a clear strip, and any piece that would touch a window is left out."""
     rng = rng or RNG
-    tx, ty = -ny, nx          # along the wall
-    pts = []
-    n = max(2, int(length / 0.45))
-    for i in range(n + 1):
-        z = z0 + grow * length * i / n
-        u = math.sin(i * 1.3 + rng.random()) * sway
-        pts.append((x + tx * u + nx * 0.05, y + ty * u + ny * 0.05, z))
-    for a, b in zip(pts[:-1], pts[1:]):
-        D.tube(a, b, 0.025, "vine_stem", 5)
-    leaves = int(length / 0.11)
-    for i in range(leaves):
-        t = i / max(1, leaves - 1)
-        zi = z0 + grow * length * t
-        u = math.sin(t * n * 1.3 + 0.5) * sway + rng.uniform(-0.22, 0.22)
-        c = Vector((x + tx * u + nx * rng.uniform(0.06, 0.13), y + ty * u + ny * rng.uniform(0.06, 0.13), zi))
-        s = rng.uniform(0.14, 0.24)
-        ang = rng.uniform(0, math.tau)
-        a1 = Vector((tx * math.cos(ang), ty * math.cos(ang), math.sin(ang))) * s
-        a2 = Vector((tx * -math.sin(ang), ty * -math.sin(ang), math.cos(ang))) * s * 1.3
-        nrm = Vector((nx, ny, 0)) * 0.03
-        D.quad(c - a1 + nrm, c + a2 + nrm * 1.5, c + a1 + nrm, c - a2 + nrm * 0.5, "leaf")
+    tx, ty = -ny, nx
+    # slide to a clear strip along the wall
+    for off in (0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.1, -1.1, 1.5, -1.5):
+        px_, py_ = x + tx * off, y + ty * off
+        if not any(_blocked(px_ + tx * w, py_ + ty * w, z0 + grow * length * k / 6, nx, ny, 0.35)
+                   for k in range(7) for w in (-0.3, 0.0, 0.3)):
+            x, y = px_, py_
+            break
+    else:
+        return
+    n = Vector((nx, ny, 0))
+    t = Vector((tx, ty, 0))
+    def stem(ox, oy, oz, ln, thick, depth):
+        pts = []
+        steps = max(3, int(ln / 0.3))
+        u = 0.0
+        for i in range(steps + 1):
+            u += rng.uniform(-0.09, 0.09)
+            u = max(-sway * 1.4, min(sway * 1.4, u))
+            pts.append(Vector((ox, oy, oz + grow * ln * i / steps)) + t * u + n * (0.04 + 0.012 * math.sin(i * 1.7)))
+        for a, b in zip(pts[:-1], pts[1:]):
+            mid = (a + b) / 2
+            if _blocked(mid.x, mid.y, mid.z, nx, ny, 0.1):
+                continue
+            D.tube(a, b, thick, "vine_stem", 5)
+        # leaves
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            for k in range(6):
+                p = a.lerp(b, rng.random()) + t * rng.uniform(-0.12, 0.12)
+                p.z += rng.uniform(-0.05, 0.05)
+                if _blocked(p.x, p.y, p.z, nx, ny, 0.12):
+                    continue
+                sz = rng.uniform(0.1, 0.18) * (1.0 if depth == 0 else 0.85)
+                D.tube(a.lerp(b, 0.5), p + n * 0.05, 0.006, "vine_stem", 4)
+                _leaf(p + n * 0.05, t, n, sz, rng.uniform(0, math.tau))
+        return pts
+    main = stem(x, y, z0, length, 0.022, 0)
+    if main:
+        for i in range(2, len(main) - 1, 2):
+            if rng.random() < 0.7:
+                b0 = main[i]
+                side = rng.choice((-1, 1))
+                ln = rng.uniform(0.5, 1.1)
+                sp = []
+                cur = Vector(b0)
+                for k in range(4):
+                    cur = cur + t * side * rng.uniform(0.08, 0.16) + Vector((0, 0, grow * rng.uniform(0.04, 0.14)))
+                    sp.append(Vector(cur))
+                prev = b0
+                for p in sp:
+                    if not _blocked(p.x, p.y, p.z, nx, ny, 0.2):
+                        D.tube(prev, p, 0.008, "vine_stem", 4)
+                        _leaf(p + n * 0.04, t, n, rng.uniform(0.09, 0.15), rng.uniform(0, math.tau))
+                    prev = p
+
+def vine_round(cx, cy, R, a, z0, length, grow=1):
+    """A vine on a curved wall at angle a: it runs straight up the wall's tangent plane (curvature is small over a
+    vine's width), starting at the wall surface."""
+    nx, ny = math.cos(a), math.sin(a)
+    px_, py_ = cx + (R + 0.0) * nx, cy + (R + 0.0) * ny
+    # keep clear of window openings: skip if the vine's strip crosses one
+    for r in WIN_ROUND:
+        if r["R"] == R and abs(math.atan2(math.sin(a - r["a"]), math.cos(a - r["a"])) * R) < r["w"] / 2 + 0.45 and r["z0"] - 0.4 < z0 + length and r["z1"] + 0.4 > z0:
+            return
+    vine(px_, py_, z0, nx, ny, length, grow)
 
 # --------------------------------------------------------------------------
 # Roof equipment
 # --------------------------------------------------------------------------
 def gutter(x0, y0, x1, y1, z):
-    """U-shaped gutter along an edge at height z."""
+    """Real metal gutter sections (Poly Haven kit) laid end to end along an edge at height z."""
     d = Vector((x1 - x0, y1 - y0, 0))
     L = d.length
     ang = math.atan2(d.y, d.x)
-    mid = ((x0 + x1) / 2, (y0 + y1) / 2)
-    n = Vector((-d.y, d.x, 0)).normalized()   # points left of travel direction
-    S.box((mid[0], mid[1], z), (L, 0.22, 0.04), "metal", rz=ang)
-    for s in (-1, 1):
-        S.box((mid[0] + n.x * 0.11 * s, mid[1] + n.y * 0.11 * s, z + 0.07), (L, 0.025, 0.14), "metal", rz=ang)
+    n = max(1, round(L / 1.51))
+    for i in range(n):
+        t = (i + 0.5) / n
+        kit("modular_metal_gutter", "modular_metal_gutter", (x0 + d.x * t, y0 + d.y * t, z), ang, False, (L / n / 1.51, 1, 1))
 
 def downspout(x, y, z_top, z_bottom, nx, ny):
-    """Pipe down the wall with brackets, ending in a shoe."""
-    off = 0.12
-    D.tube((x + nx * off, y + ny * off, z_top), (x + nx * off, y + ny * off, z_bottom + 0.25), 0.055, "metal", 8)
-    D.tube((x + nx * off, y + ny * off, z_bottom + 0.25), (x + nx * (off + 0.3), y + ny * (off + 0.3), z_bottom + 0.1), 0.055, "metal", 8)
-    z = z_top - 0.4
-    while z > z_bottom + 0.3:
-        D.box((x + nx * 0.06, y + ny * 0.06, z), (0.14 if nx == 0 else 0.1, 0.14 if ny == 0 else 0.1, 0.05), "metal")
-        z -= 1.1
+    """Real downspout: gutter outlet, straight pipe sections and an elbow that throws the water out
+    toward a barrel or pool (Poly Haven gutter kit)."""
+    off = 0.14
+    cx, cy = x + nx * off, y + ny * off
+    ang = math.atan2(ny, nx)
+    L = (z_top - 0.2) - (z_bottom + 0.35)
+    kit("modular_metal_gutter", "modular_metal_gutter_outlet", (cx, cy, z_top - 0.1), ang, False)
+    kit("modular_metal_gutter", "modular_metal_gutter_section", (cx, cy, z_bottom + 0.35 + L / 2), ang, False, (1, L / 1.0, 1))
+    kit("modular_metal_gutter", "modular_metal_gutter_bend", (cx + nx * 0.1, cy + ny * 0.1, z_bottom + 0.17), ang - math.pi, True)
+
+def kit(model, part, pos, rotz=0.0, flip=False, scale_g=(1.0, 1.0, 1.0)):
+    """Place one real modelled part from a Poly Haven kit. pos is the part's centre; scale_g is the
+    stretch in the part's own (Godot) x/y/z, e.g. y for the length of a vertical pipe section."""
+    KITS.append((model, part, pos, rotz, flip, (scale_g[0], scale_g[2], scale_g[1])))
 
 def barrel(x, y, z, r=0.42, h=1.05, tap_dir=(0, -1)):
     """Rain barrel: staved body, metal hoops, lid with an inlet hole and a tap."""
     if USE_PROPS:
-        PROPS.append(("wine_barrel_01", (x, y, z), h))
+        PROPS.append(("wine_barrel_01", (x, y, z), h, None))
         D.cyl((x, y, z + h + 0.02), 0.09, 0.03, "water", 10)   # water visible at the inlet
         D.tube((x + tap_dir[0] * r, y + tap_dir[1] * r, z + 0.3), (x + tap_dir[0] * (r + 0.14), y + tap_dir[1] * (r + 0.14), z + 0.3), 0.025, "metal", 6)
         return
@@ -479,17 +575,105 @@ def barrel(x, y, z, r=0.42, h=1.05, tap_dir=(0, -1)):
     D.cyl((x, y, z + h + 0.05), 0.09, 0.03, "water", 10)
     D.tube((x + tap_dir[0] * r, y + tap_dir[1] * r, z + 0.3), (x + tap_dir[0] * (r + 0.14), y + tap_dir[1] * (r + 0.14), z + 0.3), 0.025, "metal", 6)
 
-def rain_pool(cx, cy, w, d, rim_h=0.55, r=0.7):
-    """Low rounded rain-water pool with a rim you can sit on, and a water surface."""
-    S.rprism(cx, cy, w, d, r, 0.0, rim_h - 0.2, "concrete")
-    pts = rrect(w - 0.1, d - 0.1, r)
-    for i in range(len(pts)):
-        a = pts[i]; b = pts[(i + 1) % len(pts)]
-        S.tube((cx + a[0], cy + a[1], rim_h - 0.1), (cx + b[0], cy + b[1], rim_h - 0.1), 0.17, "concrete", 8)
-        S.sphere((cx + a[0], cy + a[1], rim_h - 0.1), 0.17, "concrete", segs=8)
-    D.rprism(cx, cy, w - 0.4, d - 0.4, max(r - 0.2, 0.2), rim_h - 0.24, rim_h - 0.18, "water")
-    for k in range(3):
-        D.cyl((cx - w * 0.2 + k * 0.5, cy + (k - 1) * 0.3, rim_h - 0.08), 0.18, 0.02, "leaf", 8)
+def prop(kind, pos, height, rot=None):
+    PROPS.append((kind, pos, height, rot))
+
+def window_planters(every=2):
+    """Planter boxes hanging outside some windows: a real wooden box (Poly Haven) on two brackets,
+    with ferns and trailing flowers."""
+    n = 0
+    for r in WIN_RECTS:
+        if r["kind"] != "win" or r["z0"] < 0.5:
+            n += 1 if r["kind"] == "win" else 0
+            continue
+        n += 1
+        if n % every:
+            continue
+        uc = (r["u0"] + r["u1"]) / 2
+        w = r["u1"] - r["u0"]
+        o = r["out"]
+        off = WALL / 2 + 0.3
+        zb = r["z0"] - 0.55
+        if r["axis"] == "x":
+            c = (uc, r["plane"] + o * off); rot = 0.0
+            for sgn in (-1, 1):
+                D.box((uc + sgn * (w / 2 - 0.12), r["plane"] + o * (WALL / 2 + 0.15), zb - 0.02), (0.04, 0.3, 0.04), "metal")
+        else:
+            c = (r["plane"] + o * off, uc); rot = math.pi / 2
+            for sgn in (-1, 1):
+                D.box((r["plane"] + o * (WALL / 2 + 0.15), uc + sgn * (w / 2 - 0.12), zb - 0.02), (0.3, 0.04, 0.04), "metal")
+        prop("planter_box_01", (c[0], c[1], zb), 0.42 * (w / 0.9) * 0.9 , rot)
+        prop("fern_02", (c[0], c[1], zb + 0.3), 0.3, rot)
+        prop("periwinkle_plant", (c[0] + o * 0.0 + (0.2 if r["axis"] == "y" else 0) , c[1] + (0.2 if r["axis"] == "x" else 0), zb + 0.12), 0.3, rot)
+
+def garden_pond(cx, cy, rx=1.7, ry=1.2, seed=5):
+    """A natural garden pond: a low earth bank around an irregular, kidney-shaped pool, real boulders
+    (Poly Haven), lily pads with flowers, ferns and grasses. No straight edges."""
+    rng = random.Random(seed)
+    N = 18
+    def ring(scale, jit_seed, z):
+        r2 = random.Random(jit_seed)
+        pts = []
+        for i in range(N):
+            a = i / N * math.tau
+            k = 1.0 + 0.18 * math.sin(2 * a + 0.7) + 0.1 * math.sin(3 * a + 1.9) + r2.uniform(-0.04, 0.04) * 0
+            pts.append(Vector((cx + math.cos(a) * rx * k * scale, cy + math.sin(a) * ry * k * scale, z)))
+        return pts
+    outer = ring(1.55, 1, 0.0)
+    crest = ring(1.28, 1, 0.26)
+    inner = ring(1.0, 1, 0.14)
+    bottom = ring(0.92, 1, 0.02)
+    def band(a, b, mat, solid=S):
+        for i in range(N):
+            j = (i + 1) % N
+            solid.quad(a[i], a[j], b[j], b[i], mat)
+    band(outer, crest, "soil")        # grassy bank
+    band(crest, inner, "soil")        # slopes into the water
+    band(inner, bottom, "soil")
+    S.bm.faces.new([S.bm.verts.new(p) for p in reversed(bottom)]).material_index = S._mi("soil")
+    # water surface
+    ws = [D.bm.verts.new(Vector((p.x, p.y, 0.125))) for p in ring(1.0, 1, 0)]
+    D.bm.faces.new(ws).material_index = D._mi("water")
+    # boulders around the rim (real rock models)
+    rocks = [("rock_moss_set_02--rock08", 0.5), ("rock_moss_set_02--rock09", 0.55), ("rock_moss_set_02--rock12", 0.6),
+             ("rock_moss_set_02--rock10", 0.62), ("rock_moss_set_02--rock13", 0.7), ("rock_moss_set_02--rock11", 0.7)]
+    for i, (kind, h) in enumerate(rocks):
+        a = i / len(rocks) * math.tau + 0.4
+        k = 1.0 + 0.18 * math.sin(2 * a + 0.7) + 0.1 * math.sin(3 * a + 1.9)
+        prop(kind, (cx + math.cos(a) * rx * k * 1.12, cy + math.sin(a) * ry * k * 1.12, 0.08), h, rng.uniform(0, math.tau))
+    # lily pads: flat round leaves with a notch, plus pink lotus flowers
+    for i in range(9):
+        a = rng.uniform(0, math.tau)
+        d = rng.uniform(0.0, 0.72)
+        px_, py_ = cx + math.cos(a) * rx * d, cy + math.sin(a) * ry * d
+        r = rng.uniform(0.14, 0.26)
+        rot = rng.uniform(0, math.tau)
+        centre = Vector((px_, py_, 0.135))
+        segs = 14
+        notch = 0.35
+        pts = []
+        for k in range(segs + 1):
+            t = rot + notch + (math.tau - 2 * notch) * k / segs
+            pts.append(Vector((px_ + math.cos(t) * r, py_ + math.sin(t) * r, 0.135 + 0.01 * math.sin(k))))
+        for k in range(segs):
+            D.tri(centre, pts[k], pts[k + 1], "lily")
+    for i in range(3):
+        a = rng.uniform(0, math.tau); d = rng.uniform(0.1, 0.6)
+        fx, fy = cx + math.cos(a) * rx * d, cy + math.sin(a) * ry * d
+        for p in range(8):
+            ang = p / 8 * math.tau
+            D.cyl((fx + math.cos(ang) * 0.06, fy + math.sin(ang) * 0.06, 0.2), 0.045, 0.14, "petal", 5, r2=0.005)
+        D.cyl((fx, fy, 0.17), 0.04, 0.05, "pollen", 6)
+    # ferns and tall grasses planted in the bank
+    for i in range(9):
+        a = rng.uniform(0, math.tau)
+        k = 1.0 + 0.18 * math.sin(2 * a + 0.7) + 0.1 * math.sin(3 * a + 1.9)
+        d = rng.uniform(1.25, 1.5)
+        pos = (cx + math.cos(a) * rx * k * d, cy + math.sin(a) * ry * k * d, 0.05)
+        if i % 3 == 0:
+            prop("fern_02", pos, 0.45, rng.uniform(0, math.tau))
+        else:
+            prop("periwinkle_plant", pos, 0.3, rng.uniform(0, math.tau))
 
 def sloped_roof(cx, cy, z_top, low_side="n", drop=0.1):
     """Roof slab cell whose top slopes toward `low_side` (for drainage)."""
@@ -869,9 +1053,7 @@ def build_layered(rng_seed=3):
     downspout(6.2, -3.6, H - 0.2, 1.1, 1, 0)
     barrel(6.62, -3.6, 0.0, 0.45, 1.05, (0, -1))
     downspout(6.2, 3.4, H - 0.2, 0.75, 1, 0)
-    rain_pool(8.0, 3.3, 3.1, 2.4)
-    D.tube((6.62, -3.1, 0.3), (7.4, -1.8, 0.1), 0.04, "metal", 6)
-    D.tube((7.4, -1.8, 0.1), (7.9, 2.0, 0.1), 0.04, "metal", 6)
+    garden_pond(8.7, 3.2, 1.5, 1.05)
     solar_fan_set(-4.0, -2.4, 3 * H - 0.12, panels=3)
     greenhouse(-3.8, 2.4, 3 * H - 0.12, 3.2, 2.2, 2.0, "s")
     for k in range(3):
@@ -897,6 +1079,7 @@ def build_layered(rng_seed=3):
     D.box((ex - 1.0, ey + CELL / 2 + 0.2, 2.2), (0.12, 0.12, 0.25), "glow")
     pot(ex + 1.5, ey + CELL / 2 + 0.5, 0.0, 0.3, 0.5)
     pot(ex - 1.5, ey + CELL / 2 + 0.5, 0.0, 0.3, 0.5)
+    window_planters(2)
     # --- interiors ----------------------------------------------------------------------------------
     room_furnish(*cc(0, 1), 0.0, "lounge", (-1, 1))
     room_furnish(*cc(0, 0), 0.0, "kitchen", (-1, -1))
@@ -908,7 +1091,7 @@ def build_layered(rng_seed=3):
     room_furnish(*cc(0, 1), 2 * H, "study", (-1, 1))
     room_furnish(*cc(0, 0), 2 * H, "bed", (-1, -1))
 
-def finish(name="layered_a"):
+def finish(name="layered_a", bevel=True):
     root = bpy.data.objects.new(name, None)
     bpy.context.collection.objects.link(root)
     root.rotation_euler = (0, 0, math.pi)
@@ -922,18 +1105,26 @@ def finish(name="layered_a"):
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.shade_auto_smooth(angle=math.radians(35))
     # soften hard corners (wall/roof/slab edges) on the main structure
-    bev = so.modifiers.new("soften", "BEVEL")
-    bev.width = BEVEL_W
-    bev.segments = 3
-    bev.limit_method = "ANGLE"
-    bev.angle_limit = math.radians(40)
+    if bevel:
+        bev = so.modifiers.new("soften", "BEVEL")
+        bev.width = BEVEL_W
+        bev.segments = 3
+        bev.limit_method = "ANGLE"
+        bev.angle_limit = math.radians(40)
     build_ramps(root)
-    for (kind, pos, hgt) in PROPS:
-        e = bpy.data.objects.new("PROP_" + kind, None)
+    for idx, (kind, pos, hgt, rot) in enumerate(PROPS):
+        e = bpy.data.objects.new("PROP__%s__%d" % (kind, idx), None)
         bpy.context.collection.objects.link(e)
         e.location = pos
         e.scale = (hgt, hgt, hgt)
-        e.rotation_euler = (0, 0, RNG.uniform(0, math.tau))
+        e.rotation_euler = (0, 0, RNG.uniform(0, math.tau) if rot is None else rot)
+        e.parent = root
+    for idx, (model, part, pos, rotz, flip, sc) in enumerate(KITS):
+        e = bpy.data.objects.new("KIT__%s__%s__%d" % (model, part, idx), None)
+        bpy.context.collection.objects.link(e)
+        e.location = pos
+        e.scale = sc
+        e.rotation_euler = (0, math.pi if flip else 0, rotz)
         e.parent = root
     for (nm, pos, dr) in SOCKETS:
         e = bpy.data.objects.new(nm, None)
