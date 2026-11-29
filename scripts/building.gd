@@ -42,6 +42,18 @@ enum WallLook { METAL_PANEL, RIBBED_METAL, SLATTED_METAL, MOSSY_PLASTER }
 	set(value):
 		vines = value
 		_rebuild()
+@export var signage_text: String = "":
+	set(value):
+		signage_text = value
+		_rebuild()
+@export var wind_turbine: bool = false:
+	set(value):
+		wind_turbine = value
+		_rebuild()
+@export var solar_roof: bool = false:
+	set(value):
+		solar_roof = value
+		_rebuild()
 @export var conduits: bool = true:
 	set(value):
 		conduits = value
@@ -92,6 +104,10 @@ func _rebuild() -> void:
 			_build_round()
 	if roof_garden:
 		_add_roof_gardens()
+	if wind_turbine or solar_roof:
+		_add_roof_tech()
+	if signage_text != "":
+		_add_signage()
 
 # --- Styles -----------------------------------------------------------------
 
@@ -258,3 +274,45 @@ func _add_roof_gardens() -> void:
 			Greenery.bush(self, top + Vector3(rng.randf_range(-0.4, 0.4) * area.x, 0.35, rng.randf_range(-0.4, 0.4) * area.y), rng.randf_range(0.9, 1.5), b + i * 3 + int(_seed))
 		if minf(area.x, area.y) > 12.0:
 			Greenery.tree(self, top + Vector3(rng.randf_range(-0.3, 0.3) * area.x, 0.35, rng.randf_range(-0.3, 0.3) * area.y), 6.5, 2.6, i + int(_seed))
+
+# Wind turbine and solar panels on the largest roof.
+func _add_roof_tech() -> void:
+	if _tops.is_empty():
+		return
+	var t: Dictionary = _tops[_tops.size() - 1]
+	var area: Vector2 = t["size"]
+	var top: Vector3 = t["pos"]
+	if wind_turbine and minf(area.x, area.y) > 6.0:
+		var turbine := WindTurbine.new()
+		turbine.position = top + Vector3(area.x * 0.32, 0.4, area.y * 0.28)
+		turbine.height = clampf(size.y * 0.35, 9.0, 18.0)
+		add_child(turbine)
+	if solar_roof and minf(area.x, area.y) > 8.0:
+		var cols := clampi(int(area.x / 6.0), 1, 3)
+		for i in range(cols):
+			var panel := BuildingPiece.new()
+			panel.kind = BuildingPiece.Kind.SOLAR_PANEL
+			panel.size = Vector3(4.0, 1.4, 2.4)
+			panel.glow_color = neon_color
+			panel.position = top + Vector3(-area.x * 0.3 + i * 5.0, 0.4, -area.y * 0.3)
+			add_child(panel)
+
+# A neon shop sign with text on the street-facing (+Z) side of the ground-level block.
+func _add_signage() -> void:
+	var w := clampf(size.x * 0.55, 6.0, 12.0)
+	var z := size.z * 0.5
+	if style == Style.ROUND:
+		z = minf(size.x, size.z) * 0.5
+	var y := 6.5
+	_mesh_box(Vector3(w + 0.6, 2.6, 0.35), Vector3(0, y, z + 0.35), Toon.material(Color(0.07, 0.1, 0.14), 0.0))
+	_mesh_box(Vector3(w + 0.8, 0.12, 0.45), Vector3(0, y + 1.35, z + 0.35), Toon.glow(neon_color, 2.5))
+	_mesh_box(Vector3(w + 0.8, 0.12, 0.45), Vector3(0, y - 1.35, z + 0.35), Toon.glow(neon_color, 2.5))
+	var label := Label3D.new()
+	label.text = signage_text
+	label.font_size = 96
+	label.pixel_size = 0.0115 * (w / 10.0) * 1.0
+	label.modulate = sign_color.lerp(Color.WHITE, 0.55)
+	label.outline_size = 12
+	label.outline_modulate = sign_color.darkened(0.5)
+	label.position = Vector3(0, y, z + 0.6)
+	add_child(label)

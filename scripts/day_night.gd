@@ -157,7 +157,7 @@ func _apply() -> void:
 		_env.ambient_light_color = Color(0.45, 0.4, 0.8).lerp(Color(0.85, 0.9, 1.0), day)
 		_env.ambient_light_energy = lerpf(1.0, 0.55, day)
 		_env.fog_light_color = horizon.lerp(Color(0.6, 0.66, 0.82), 0.55) * 0.85
-		_env.fog_density = 0.0016
+		_env.fog_density = 0.0007
 		_env.glow_intensity = lerpf(1.2, 0.5, day)
 
 	var night := 1.0 - day

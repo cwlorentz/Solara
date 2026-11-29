@@ -6,7 +6,7 @@ extends Node3D
 
 @export var lot_size: float = 30.0      # width/depth of each building lot
 @export var road_width: float = 14.0
-@export var lots_per_side: int = 2       # 2 = a 2x2 block of buildings
+@export var lots_per_side: int = 4       # 4 = a 4x4 grid of blocks
 
 const NEON_COLORS := [
 	Color(0.1, 1.0, 0.8),   # teal
@@ -66,18 +66,75 @@ func _build_roads() -> void:
 	# One big road slab. Solid collision so the player and car can stand on it.
 	var shape := CollisionShape3D.new()
 	var box_shape := BoxShape3D.new()
-	box_shape.size = Vector3(ext * 2.0 + 120.0, 1.0, ext * 2.0 + 120.0)
+	box_shape.size = Vector3(3000.0, 1.0, 3000.0)
 	shape.shape = box_shape
 	shape.position = Vector3(0, -0.5, 0)
 	body.add_child(shape)
-	_box(Vector3(ext * 2.0 + 120.0, 0.1, ext * 2.0 + 120.0), Vector3(0, -0.05, 0), _road_mat)
-	# Glowing centre lines along each road.
+	_box(Vector3(ext * 2.0 + 24.0, 0.1, ext * 2.0 + 24.0), Vector3(0, -0.05, 0), _road_mat)
+	# Green land all around the city.
+	_box(Vector3(3000.0, 0.1, 3000.0), Vector3(0, -0.16, 0), Toon.surface("leafy_grass", Color(0.2, 0.36, 0.17), 0.7, 0.1, 0.0, 1.0, 0.0))
+	_build_markings()
+
+# Dashed lane lines, green bike lanes and crosswalks.
+func _build_markings() -> void:
 	var n := lots_per_side
 	var start := -_pitch() * n * 0.5
+	var ext := _extent()
+	var centers: Array[float] = []
 	for i in range(n + 1):
-		var p := start + i * _pitch()
-		_box(Vector3(0.4, 0.05, ext * 2.0), Vector3(p, 0.03, 0), _line_mat)
-		_box(Vector3(ext * 2.0, 0.05, 0.4), Vector3(0, 0.03, p), _line_mat)
+		centers.append(start + i * _pitch())
+	var dash_xf: Array[Transform3D] = []
+	var bike_mat := Toon.material(Color(0.1, 0.55, 0.38), 0.0)
+	var half_road := road_width * 0.5
+	for ri in range(centers.size()):
+		var c := centers[ri]
+		# Segments of road between the crossing roads.
+		for si in range(centers.size() - 1):
+			var a := centers[si] + half_road
+			var b := centers[si + 1] - half_road
+			var mid := (a + b) * 0.5
+			var length := b - a
+			# Bike lanes along both edges (road running along Z at x = c, and along X at z = c).
+			for side in [-1.0, 1.0]:
+				var off: float = side * (half_road - 1.5)
+				_box(Vector3(2.2, 0.04, length), Vector3(c + off, 0.03, mid), bike_mat)
+				_box(Vector3(length, 0.04, 2.2), Vector3(mid, 0.03, c + off), bike_mat)
+			# Dashes down the middle.
+			var d := a + 2.0
+			while d < b - 2.0:
+				dash_xf.append(Transform3D(Basis.IDENTITY, Vector3(c, 0.045, d)))
+				dash_xf.append(Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(d, 0.045, c)))
+				d += 6.0
+		# Crosswalk stripes on every arm of each intersection.
+		for cj in range(centers.size()):
+			var cx := c
+			var cz := centers[cj]
+			for arm in range(4):
+				var dir := Vector3.ZERO
+				match arm:
+					0: dir = Vector3(1, 0, 0)
+					1: dir = Vector3(-1, 0, 0)
+					2: dir = Vector3(0, 0, 1)
+					3: dir = Vector3(0, 0, -1)
+				var base := Vector3(cx, 0.045, cz) + dir * (half_road + 1.2)
+				var across := Vector3(dir.z, 0, dir.x)
+				for k in range(-4, 5):
+					var p := base + across * (k * 1.4)
+					var xf := Transform3D(Basis(Vector3.UP, PI * 0.5 if absf(dir.x) > 0.5 else 0.0), p)
+					dash_xf.append(xf)
+	# One multimesh for every dash and stripe.
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.28, 0.03, 2.6)
+	mm.mesh = bm
+	mm.instance_count = dash_xf.size()
+	for i in range(dash_xf.size()):
+		mm.set_instance_transform(i, dash_xf[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _line_mat
+	add_child(mmi)
 
 # Paved plazas under the buildings, with grass at the edges and trees along the roadside.
 func _build_lots() -> void:
@@ -107,7 +164,7 @@ func _build_lots() -> void:
 						1: pos += Vector3(along, 0, -out)
 						2: pos += Vector3(out, 0, along)
 						3: pos += Vector3(-out, 0, along)
-					Greenery.tree(self, pos, rng.randf_range(6.0, 9.0), rng.randf_range(2.6, 3.6), rng.randi() % 1000)
+					Greenery.tree(self, pos, rng.randf_range(5.5, 8.0), rng.randf_range(2.2, 3.0), rng.randi() % 1000)
 
 func _build_streetlights() -> void:
 	var n := lots_per_side

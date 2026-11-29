@@ -1,10 +1,12 @@
-[gd_scene load_steps=23 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
 [ext_resource type="Script" path="res://scripts/asset_showcase.gd" id="3_showcase"]
 [ext_resource type="Script" path="res://scripts/building.gd" id="4_building"]
 [ext_resource type="Script" path="res://scripts/day_night.gd" id="5_daynight"]
+[ext_resource type="Script" path="res://scripts/city_generator.gd" id="21_gen"]
+[ext_resource type="Script" path="res://scripts/monorail.gd" id="22_mono"]
 [ext_resource type="PackedScene" path="res://scenes/kit/wall_block.tscn" id="6_wall"]
 [ext_resource type="PackedScene" path="res://scenes/kit/roof_cap.tscn" id="7_roof"]
 [ext_resource type="PackedScene" path="res://scenes/kit/balcony.tscn" id="8_balcony"]
@@ -103,7 +105,7 @@ sign_color = Color(1, 0.7, 0.2, 1)
 vines = 4
 
 [node name="Shop1" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 70, 0, -20)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 0, -20)
 script = ExtResource("4_building")
 style = 3
 size = Vector3(24, 8, 16)
@@ -165,7 +167,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 26, 22)
 end = Vector3(0, -2, -33)
 sag = 3.5
 [node name="KitDemo" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 70, 0, 20)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 0, 20)
 
 [node name="Floor1" parent="KitDemo" instance=ExtResource("6_wall")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
@@ -203,10 +205,16 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 13, 4)
 [node name="Sign" parent="KitDemo" instance=ExtResource("11_sign")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 6.5)
 
+[node name="CityGenerator" type="Node3D" parent="."]
+script = ExtResource("21_gen")
+
+[node name="Monorail" type="Node3D" parent="."]
+script = ExtResource("22_mono")
+
 [node name="Sun" type="DirectionalLight3D" parent="."]
 light_energy = 0.0
 shadow_enabled = true
-directional_shadow_max_distance = 160.0
+directional_shadow_max_distance = 260.0
 
 [node name="Moon" type="DirectionalLight3D" parent="."]
 light_color = Color(0.55, 0.6, 1, 1)
@@ -214,4 +222,4 @@ light_energy = 0.7
 
 [node name="DayNight" type="Node" parent="."]
 script = ExtResource("5_daynight")
-start_hour = 17.5
+start_hour = 13.0
