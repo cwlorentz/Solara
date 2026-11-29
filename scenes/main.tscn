@@ -1,8 +1,9 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
 [ext_resource type="Script" path="res://scripts/asset_showcase.gd" id="3_showcase"]
+[ext_resource type="Script" path="res://scripts/building.gd" id="4_building"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sky_top_color = Color(0.05, 0.03, 0.2, 1)
@@ -40,6 +41,38 @@ script = ExtResource("2_city")
 [node name="AssetShowcase" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 16)
 script = ExtResource("3_showcase")
+
+[node name="Building1" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, -22)
+script = ExtResource("4_building")
+size = Vector3(22, 32, 23)
+neon_color = Color(1, 0.1, 0.6, 1)
+window_bands = 3
+sign_color = Color(0.1, 0.9, 1, 1)
+
+[node name="Building2" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, -22)
+script = ExtResource("4_building")
+size = Vector3(24, 24, 22)
+neon_color = Color(0.1, 0.9, 1, 1)
+window_bands = 4
+sign_color = Color(1, 0.6, 0.1, 1)
+
+[node name="Building3" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, 22)
+script = ExtResource("4_building")
+size = Vector3(21, 42, 25)
+neon_color = Color(0.6, 0.2, 1, 1)
+window_bands = 5
+sign_color = Color(0.2, 1, 0.5, 1)
+
+[node name="Building4" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, 22)
+script = ExtResource("4_building")
+size = Vector3(25, 18, 23)
+neon_color = Color(1, 0.6, 0.1, 1)
+window_bands = 2
+sign_color = Color(1, 0.1, 0.6, 1)
 
 [node name="Moon" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866, 0.25, -0.433, 0, 0.866, 0.5, 0.5, -0.433, 0.75, 0, 40, 0)
