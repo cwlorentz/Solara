@@ -18,6 +18,7 @@ uniform float moss_height = 16.0;  // how high moss can climb (metres)
 uniform float dirt = 0.0;          // darkening near the ground
 uniform float seed_value = 1.0;
 
+global uniform float night;
 uniform bool windows_on = false;
 uniform vec4 window_color_a : source_color = vec4(1.0, 0.85, 0.5, 1.0);
 uniform vec4 window_color_b : source_color = vec4(0.1, 0.9, 1.0, 1.0);
@@ -112,6 +113,6 @@ void fragment() {
 		// Frame (a lighter painted trim), dark glass or glowing glass.
 		ALBEDO = mix(ALBEDO, ALBEDO * 1.25 + 0.05, frame);
 		ALBEDO = mix(ALBEDO, vec3(0.08, 0.14, 0.2), inner * (1.0 - lit) * 0.9);
-		EMISSION = col * inner * lit * 1.2;
+		EMISSION = col * inner * lit * (0.12 + 1.1 * night);
 	}
 }

@@ -13,6 +13,8 @@ const CarScript := preload("res://scripts/car.gd")
 
 @export var mouse_sensitivity: float = 0.003
 @export var enter_distance: float = 5.0
+@export var player_start := Vector3(0, 0.3, 38)
+@export var car_start := Vector3(-6, 0.3, 40)
 
 var player: CharacterBody3D
 var car: CharacterBody3D
@@ -27,13 +29,13 @@ var _cam_distance := 6.0
 func _ready() -> void:
 	player = PlayerScript.new()
 	player.name = "Player"
-	player.position = Vector3(0, 0.1, 0)
+	player.position = player_start
 	add_child(player)
 	player.add_to_group("traffic_obstacle")
 
 	car = CarScript.new()
 	car.name = "Car"
-	car.position = Vector3(3.5, 0.1, -12)
+	car.position = car_start
 	add_child(car)
 	car.add_to_group("traffic_obstacle")
 

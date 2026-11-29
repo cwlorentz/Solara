@@ -1,223 +1,45 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
-[ext_resource type="Script" path="res://scripts/city_block.gd" id="2_city"]
-[ext_resource type="Script" path="res://scripts/asset_showcase.gd" id="3_showcase"]
-[ext_resource type="Script" path="res://scripts/building.gd" id="4_building"]
-[ext_resource type="Script" path="res://scripts/day_night.gd" id="5_daynight"]
-[ext_resource type="Script" path="res://scripts/city_generator.gd" id="21_gen"]
-[ext_resource type="Script" path="res://scripts/monorail.gd" id="22_mono"]
-[ext_resource type="Script" path="res://scripts/traffic.gd" id="23_traffic"]
-[ext_resource type="Script" path="res://scripts/pedestrians.gd" id="24_peds"]
-[ext_resource type="PackedScene" path="res://scenes/kit/wall_block.tscn" id="6_wall"]
-[ext_resource type="PackedScene" path="res://scenes/kit/roof_cap.tscn" id="7_roof"]
-[ext_resource type="PackedScene" path="res://scenes/kit/balcony.tscn" id="8_balcony"]
-[ext_resource type="PackedScene" path="res://scenes/kit/rooftop_tank.tscn" id="9_tank"]
-[ext_resource type="PackedScene" path="res://scenes/kit/antenna.tscn" id="10_antenna"]
-[ext_resource type="PackedScene" path="res://scenes/kit/sign_panel.tscn" id="11_sign"]
-[ext_resource type="PackedScene" path="res://scenes/kit/solar_panel.tscn" id="12_solar"]
-[ext_resource type="PackedScene" path="res://scenes/kit/roof_garden.tscn" id="13_garden"]
-[ext_resource type="PackedScene" path="res://scenes/kit/planter.tscn" id="14_planter"]
-[ext_resource type="PackedScene" path="res://scenes/kit/vines.tscn" id="15_vines"]
-[ext_resource type="PackedScene" path="res://scenes/kit/skybridge.tscn" id="16_bridge"]
-[ext_resource type="PackedScene" path="res://scenes/kit/walkway_ring.tscn" id="17_ring"]
-[ext_resource type="PackedScene" path="res://scenes/kit/ramp.tscn" id="18_ramp"]
-[ext_resource type="PackedScene" path="res://scenes/kit/waterfall.tscn" id="19_water"]
-[ext_resource type="PackedScene" path="res://scenes/kit/cable.tscn" id="20_cable"]
+[ext_resource type="Script" path="res://scripts/day_night.gd" id="2_daynight"]
+[ext_resource type="Script" path="res://scripts/hillside.gd" id="3_hill"]
+[ext_resource type="Script" path="res://scripts/town_ring.gd" id="4_town"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
-sky_top_color = Color(0.05, 0.03, 0.2, 1)
-sky_horizon_color = Color(0.6, 0.15, 0.5, 1)
+sky_top_color = Color(0.28, 0.52, 0.92, 1)
+sky_horizon_color = Color(0.78, 0.88, 0.97, 1)
 sky_curve = 0.12
-ground_bottom_color = Color(0.03, 0.02, 0.08, 1)
-ground_horizon_color = Color(0.6, 0.15, 0.5, 1)
+ground_bottom_color = Color(0.4, 0.45, 0.4, 1)
+ground_horizon_color = Color(0.78, 0.88, 0.97, 1)
 
-[sub_resource type="Sky" id="Sky_night"]
+[sub_resource type="Sky" id="Sky_main"]
 sky_material = SubResource("Sky_mat")
 
-[sub_resource type="Environment" id="Environment_night"]
+[sub_resource type="Environment" id="Environment_main"]
 background_mode = 2
-sky = SubResource("Sky_night")
+sky = SubResource("Sky_main")
 ambient_light_source = 2
-ambient_light_color = Color(0.45, 0.4, 0.8, 1)
-ambient_light_energy = 1.0
+ambient_light_color = Color(1, 0.95, 0.86, 1)
+ambient_light_energy = 0.6
 tonemap_mode = 3
 glow_enabled = true
-glow_intensity = 1.2
-glow_bloom = 0.15
+glow_intensity = 0.5
+glow_bloom = 0.1
 fog_enabled = true
-fog_light_color = Color(0.3, 0.1, 0.4, 1)
-fog_density = 0.003
+fog_light_color = Color(0.7, 0.78, 0.9, 1)
+fog_density = 0.0007
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_game")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment_night")
+environment = SubResource("Environment_main")
 
-[node name="CityBlock" type="Node3D" parent="."]
-script = ExtResource("2_city")
+[node name="Town" type="Node3D" parent="."]
+script = ExtResource("4_town")
 
-[node name="AssetShowcase" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 16)
-script = ExtResource("3_showcase")
-
-[node name="Building1" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, -22)
-script = ExtResource("4_building")
-style = 0
-size = Vector3(22, 32, 23)
-wall_look = 0
-wall_color = Color(0.6, 0.68, 0.78, 1)
-neon_color = Color(0.1, 1, 0.8, 1)
-sign_color = Color(1, 0.7, 0.2, 1)
-vines = 5
-
-[node name="Building2" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, -22)
-script = ExtResource("4_building")
-style = 1
-size = Vector3(24, 36, 22)
-wall_look = 0
-wall_color = Color(0.72, 0.74, 0.76, 1)
-neon_color = Color(1, 0.7, 0.2, 1)
-sign_color = Color(0.1, 1, 0.8, 1)
-vines = 4
-
-[node name="Building3" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 0, 22)
-script = ExtResource("4_building")
-style = 2
-size = Vector3(21, 42, 25)
-wall_look = 0
-wall_color = Color(0.55, 0.65, 0.72, 1)
-neon_color = Color(0.6, 1, 0.3, 1)
-sign_color = Color(0.2, 0.8, 1, 1)
-vines = 5
-
-[node name="Building4" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 0, 22)
-script = ExtResource("4_building")
-style = 4
-size = Vector3(22, 28, 22)
-wall_look = 0
-wall_color = Color(0.66, 0.72, 0.8, 1)
-neon_color = Color(0.2, 0.8, 1, 1)
-sign_color = Color(1, 0.7, 0.2, 1)
-vines = 4
-
-[node name="Shop1" type="StaticBody3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 0, -20)
-script = ExtResource("4_building")
-style = 3
-size = Vector3(24, 8, 16)
-wall_look = 0
-wall_color = Color(0.7, 0.74, 0.78, 1)
-neon_color = Color(0.1, 1, 0.8, 1)
-sign_color = Color(1, 0.7, 0.2, 1)
-vines = 2
-
-[node name="SkybridgeA" parent="." instance=ExtResource("16_bridge")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 20, -22)
-size = Vector3(22, 1, 6)
-[node name="SkybridgeB" parent="." instance=ExtResource("16_bridge")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -22, 14, -0.5)
-size = Vector3(21, 1, 6)
-[node name="SkybridgeC" parent="." instance=ExtResource("16_bridge")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.25, 24, 22)
-size = Vector3(23, 1, 6)
-[node name="SkybridgeD" parent="." instance=ExtResource("16_bridge")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 22, 12, 0)
-size = Vector3(22, 1, 6)
-[node name="WalkwayLow" parent="." instance=ExtResource("17_ring")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 10, 22)
-size = Vector3(21, 1, 25)
-[node name="WalkwayHigh" parent="." instance=ExtResource("17_ring")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 22, 22)
-size = Vector3(21, 1, 25)
-[node name="RampToWalkway" parent="." instance=ExtResource("18_ramp")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -47.5, 0, 22)
-size = Vector3(4, 10.25, 24)
-[node name="WaterfallA" parent="." instance=ExtResource("19_water")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -19.2)
-width = 4.0
-height = 20.0
-pool_radius = 3.0
-[node name="WaterfallB" parent="." instance=ExtResource("19_water")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -10.9, 0, 14)
-width = 3.0
-height = 29.0
-pool_radius = 2.5
-[node name="CableA" parent="." instance=ExtResource("20_cable")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 30, -26)
-end = Vector3(24, -5, 0)
-sag = 2.5
-[node name="CableB" parent="." instance=ExtResource("20_cable")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 28, -18)
-end = Vector3(24, -4, 0)
-sag = 2.0
-[node name="CableC" parent="." instance=ExtResource("20_cable")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 26, -10.5)
-end = Vector3(0, 0, 20)
-sag = 2.0
-[node name="CableD" parent="." instance=ExtResource("20_cable")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.7, 35, 22)
-end = Vector3(26.7, -9, 0)
-sag = 3.0
-[node name="CableE" parent="." instance=ExtResource("20_cable")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 26, 22)
-end = Vector3(0, -2, -33)
-sag = 3.5
-[node name="KitDemo" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 0, 20)
-
-[node name="Floor1" parent="KitDemo" instance=ExtResource("6_wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-
-[node name="Floor2" parent="KitDemo" instance=ExtResource("6_wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, 0)
-
-[node name="Floor3" parent="KitDemo" instance=ExtResource("6_wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 0)
-
-[node name="Roof" parent="KitDemo" instance=ExtResource("7_roof")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12, 0)
-
-[node name="Garden" parent="KitDemo" instance=ExtResource("13_garden")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 13, 0)
-size = Vector3(8, 1, 8)
-[node name="Solar" parent="KitDemo" instance=ExtResource("12_solar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 13.6, 0)
-size = Vector3(4, 1.6, 2.4)
-[node name="Balcony" parent="KitDemo" instance=ExtResource("8_balcony")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 7)
-
-[node name="Planter" parent="KitDemo" instance=ExtResource("14_planter")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.4, 7.4)
-
-[node name="Vines" parent="KitDemo" instance=ExtResource("15_vines")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 6.4)
-size = Vector3(5, 7, 1)
-[node name="Tank" parent="KitDemo" instance=ExtResource("9_tank")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 13, -3)
-
-[node name="Antenna" parent="KitDemo" instance=ExtResource("10_antenna")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 13, 4)
-
-[node name="Sign" parent="KitDemo" instance=ExtResource("11_sign")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 6.5)
-
-[node name="CityGenerator" type="Node3D" parent="."]
-script = ExtResource("21_gen")
-
-[node name="Monorail" type="Node3D" parent="."]
-script = ExtResource("22_mono")
-
-[node name="Traffic" type="Node3D" parent="."]
-script = ExtResource("23_traffic")
-
-[node name="Pedestrians" type="Node3D" parent="."]
-script = ExtResource("24_peds")
+[node name="Hillside" type="Node3D" parent="."]
+script = ExtResource("3_hill")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 light_energy = 0.0
@@ -229,5 +51,5 @@ light_color = Color(0.55, 0.6, 1, 1)
 light_energy = 0.7
 
 [node name="DayNight" type="Node" parent="."]
-script = ExtResource("5_daynight")
+script = ExtResource("2_daynight")
 start_hour = 13.0

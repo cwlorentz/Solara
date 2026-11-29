@@ -29,8 +29,8 @@ var _dragging := false
 var panel_open := false
 
 # Sky colour keyframes.
-const NIGHT_TOP := Color(0.05, 0.03, 0.2)
-const NIGHT_HORIZON := Color(0.42, 0.12, 0.45)
+const NIGHT_TOP := Color(0.1, 0.1, 0.32)
+const NIGHT_HORIZON := Color(0.5, 0.3, 0.55)
 const DAY_TOP := Color(0.28, 0.52, 0.92)
 const DAY_HORIZON := Color(0.78, 0.88, 0.97)
 const DUSK_TOP := Color(0.32, 0.22, 0.58)
@@ -154,13 +154,22 @@ func _apply() -> void:
 		_sky.ground_horizon_color = horizon
 		_sky.ground_bottom_color = horizon * lerpf(0.25, 0.55, day)
 	if _env:
-		_env.ambient_light_color = Color(0.45, 0.4, 0.8).lerp(Color(0.85, 0.9, 1.0), day)
-		_env.ambient_light_energy = lerpf(1.0, 0.55, day)
+		_env.ambient_light_color = Color(0.55, 0.52, 0.85).lerp(Color(1.0, 0.95, 0.86), day)
+		_env.ambient_light_energy = lerpf(1.5, 0.6, day)
 		_env.fog_light_color = horizon.lerp(Color(0.6, 0.66, 0.82), 0.55) * 0.85
 		_env.fog_density = 0.0007
 		_env.glow_intensity = lerpf(1.2, 0.5, day)
 
 	var night := 1.0 - day
+	RenderingServer.global_shader_parameter_set("night", night)
+	var glow_level := lerpf(0.08, 1.0, night)
+	var alive: Array = []
+	for g in Toon.glows:
+		var gm = g[0].get_ref()
+		if gm != null:
+			gm.emission_energy_multiplier = float(g[1]) * glow_level
+			alive.append(g)
+	Toon.glows = alive
 	for l in _lights:
 		l.light_energy = float(l.get_meta("base_energy")) * night
 

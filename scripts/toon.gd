@@ -51,8 +51,12 @@ static func material(color: Color, outline_width: float = 0.1, outline_mode: int
 	return m
 
 # A glowing, unlit-looking material (neon).
+# Every glow material is remembered so the day-night cycle can dim neon in daylight.
+static var glows: Array = []
+
 static func glow(color: Color, energy: float = 2.5) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
+	glows.append([weakref(m), energy])
 	m.albedo_color = color
 	m.emission_enabled = true
 	m.emission = color
