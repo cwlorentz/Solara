@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode depth_draw_always, cull_back, specular_disabled;
+render_mode depth_draw_always, cull_disabled, specular_disabled;
 // Realistic water with a painterly finish (the painterly filter does the brush work on top).
 //  - smooth wave normals from two scrolling seamless normal maps plus a few long swells
 //  - planar reflection of the real scenery (mirror camera), strength by Fresnel
@@ -13,6 +13,8 @@ uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linea
 uniform sampler2D normal_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_b : filter_linear_mipmap, repeat_enable;
 uniform sampler2D height_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D height_b : filter_linear_mipmap, repeat_enable;   // fine ripples, same noise as normal_b
+uniform float ripple_height = 1.0;   // real height of the small ripples near the camera
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D reflect_tex : filter_linear, repeat_disable;
 uniform float use_reflection = 1.0;
@@ -55,6 +57,15 @@ void vertex() {
 	// real wave geometry; calmer toward the horizon where the mesh is coarse
 	float far_fade = 1.0 / (1.0 + length(VERTEX.xz) / 260.0);
 	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade;
+	// the small ripples are real geometry close to the camera (so they show up when you swim or kneel at the
+	// water), and fade back to the painted normal-map look in the distance
+	float near_r = 1.0 - smoothstep(8.0, 40.0, length(wpos.xz - CAMERA_POSITION_WORLD.xz));
+	if (near_r > 0.0) {
+		vec2 fl = flow * TIME;
+		float ra = textureLod(height_tex, wpos.xz * 0.035 + vec2(TIME * 0.006, TIME * 0.004) - fl * 0.035, 0.0).r - 0.5;
+		float rb = textureLod(height_b, wpos.xz * 0.11 + vec2(-TIME * 0.009, TIME * 0.007) - fl * 0.11, 0.0).r - 0.5;
+		VERTEX.y += (ra * 0.22 + rb * 0.14) * wave_strength * ripple_height * near_r;
+	}
 }
 
 void fragment() {
@@ -77,6 +88,12 @@ void fragment() {
 	vec2 grad = (na.xy * 0.55 + nb.xy * 0.28 + nc.xy * 0.07 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t) * wave_height_scale;
 	vec3 n_w = normalize(vec3(-grad.x, 1.0, -grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
+
+	// --- seen from underneath: a bright window of sky straight up, and a dark mirror beyond it
+	float cosu = clamp(-dot(n_v, normalize(VIEW)), 0.0, 1.0);
+	float uwin = smoothstep(0.5, 0.72, cosu);
+	float flick = 0.5 + 0.5 * sin(p.x * 1.7 + p.y * 1.3 + t * 2.0) * sin(p.x * 0.9 - p.y * 1.1 + t * 1.4);
+	vec3 under_em = mix(vec3(0.03, 0.2, 0.26), sky_col * (1.25 + 0.45 * flick), uwin * 0.95);
 
 	// --- how deep is the water under this pixel?
 	float d = texture(depth_tex, SCREEN_UV).r;
@@ -141,6 +158,11 @@ void fragment() {
 	NORMAL = n_v;
 	ROUGHNESS = 0.05;
 	ALPHA = clamp(depth_m * 5.0, 0.0, 1.0);
+	if (!FRONT_FACING) {
+		ALBEDO = vec3(0.0);
+		EMISSION = under_em;
+		ALPHA = 1.0;
+	}
 }
 
 void light() {

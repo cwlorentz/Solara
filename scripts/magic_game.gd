@@ -66,6 +66,7 @@ var pvy := 0.0
 var pvel := Vector3.ZERO
 var pkb := Vector3.ZERO
 var grounded := false
+var swimming := false
 var hp := 100.0
 var max_hp := 100.0
 var mana := 100.0
@@ -313,9 +314,20 @@ func _ground(x: float, z: float, feet: float) -> float:
 func _can_stand(x: float, z: float, feet: float) -> bool:
 	return _ground(x, z, feet) > WATER_Y - 1.1
 
+func _check_faint() -> void:
+	if hp <= 0.0:
+		hp = max_hp
+		mana = max_mana
+		ppos = Vector3(START.x, _gh(START.x, START.y), START.y)
+		pvy = 0.0
+		pkb = Vector3.ZERO
+		swimming = false
+		_msg("You fainted and woke up back at camp.", 4.0)
+
 func _move_player(dt: float) -> void:
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var inp := Vector2.ZERO
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if captured:
 		if Input.is_key_pressed(KEY_W): inp.y -= 1.0
 		if Input.is_key_pressed(KEY_S): inp.y += 1.0
 		if Input.is_key_pressed(KEY_A): inp.x -= 1.0
@@ -323,22 +335,60 @@ func _move_player(dt: float) -> void:
 	inp = inp.normalized()
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
-	var wish := right * inp.x + fwd * (-inp.y)
+	var surf := water_y_at(ppos.x, ppos.z)
+	var g_here := _ground(ppos.x, ppos.z, ppos.y)
+	# deep water: swim instead of walking
+	if not swimming and g_here < surf - 1.3 and ppos.y < surf - 0.3:
+		swimming = true
+		pvy *= 0.2
+		_burst(Vector3(ppos.x, surf, ppos.z), Color(0.9, 1.0, 1.0), 30, 3.5, 0.6, 0.07, Vector3(0, -6, 0))
+	elif swimming and g_here >= surf - 1.1:
+		swimming = false
+		pvy = 0.0
+	if swimming:
+		# swim where you look: aim down to dive, up to surface. Space rises, Ctrl or C dives, you float up when idle.
+		var cf := -cam.global_transform.basis.z
+		var sw := right * inp.x + cf * (-inp.y)
+		var sp := 6.0 if Input.is_key_pressed(KEY_SHIFT) else 3.8
+		var v3 := Vector3(pvel.x, pvy, pvel.z).move_toward(sw * sp, 14.0 * dt)
+		if captured and Input.is_key_pressed(KEY_SPACE):
+			v3.y = move_toward(v3.y, 2.8, 12.0 * dt)
+		elif captured and (Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)):
+			v3.y = move_toward(v3.y, -2.8, 12.0 * dt)
+		elif inp == Vector2.ZERO:
+			v3.y = move_toward(v3.y, 0.8 if ppos.y < surf - 1.25 else 0.0, 4.0 * dt)
+		pvel = Vector3(v3.x, 0.0, v3.z)
+		pvy = v3.y
+		pkb = pkb.move_toward(Vector3.ZERO, 22.0 * dt)
+		var hstep := (pvel + pkb) * dt
+		for ax in [Vector3(hstep.x, 0, 0), Vector3(0, 0, hstep.z)]:
+			var np: Vector3 = ppos + ax
+			if _ground(np.x, np.z, ppos.y) > ppos.y + 0.7:
+				continue
+			ppos += ax
+		ppos.y += pvy * dt
+		var bed := _ground(ppos.x, ppos.z, ppos.y) + 0.1
+		var top := surf - 1.2
+		if ppos.y >= top:
+			pvy = minf(pvy, 0.0)
+		ppos.y = clampf(ppos.y, bed, maxf(top, bed))
+		grounded = false
+		_check_faint()
+		return
 	var speed := 11.0 if Input.is_key_pressed(KEY_SHIFT) else 7.0
 	if ppos.y < WATER_Y + 0.1 and _gh(ppos.x, ppos.z) < WATER_Y:
 		speed *= 0.6
+	var wish := right * inp.x + fwd * (-inp.y)
 	pvel = pvel.move_toward(wish * speed, (55.0 if grounded else 18.0) * dt)
 	pkb = pkb.move_toward(Vector3.ZERO, 22.0 * dt)
 	var step := (pvel + pkb) * dt
 	for ax in [Vector3(step.x, 0, 0), Vector3(0, 0, step.z)]:
 		var np: Vector3 = ppos + ax
 		var g := _ground(np.x, np.z, ppos.y)
-		if g < WATER_Y - 1.1:
-			continue
 		if g > ppos.y + 0.75:
 			continue
 		ppos += ax
-	if grounded and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_key_pressed(KEY_SPACE):
+	if grounded and captured and Input.is_key_pressed(KEY_SPACE):
 		pvy = 7.2
 		grounded = false
 	pvy -= 22.0 * dt
@@ -350,13 +400,7 @@ func _move_player(dt: float) -> void:
 		grounded = true
 	else:
 		grounded = false
-	if hp <= 0.0:
-		hp = max_hp
-		mana = max_mana
-		ppos = Vector3(START.x, _gh(START.x, START.y), START.y)
-		pvy = 0.0
-		pkb = Vector3.ZERO
-		_msg("You fainted and woke up back at camp.", 4.0)
+	_check_faint()
 
 # ------------------------------------------------------------------ aiming
 ## Walks a ray from the camera. kind: enemy / ground / water / platform / none
@@ -441,6 +485,9 @@ func debug_cast(i: int) -> void:
 	_cast(i)
 
 func _firebolt() -> bool:
+	if is_underwater():
+		_msg("The flame fizzles out underwater.", 1.5)
+		return false
 	var tgt: Dictionary = _aim(80.0)
 	var o := _tip()
 	var dir: Vector3 = ((tgt["pos"] as Vector3) - o).normalized()
@@ -1062,7 +1109,7 @@ func _build_hud() -> void:
 	_prompt_txt.anchor_top = 0.62
 	_prompt_txt.anchor_bottom = 0.62
 	_goal_txt = _label("", 17, root, Vector2(18, 16), Color(1, 0.88, 0.6))
-	_label("WASD move   Shift run   Space jump   1-6 / wheel spell   Left click cast   E gather whorls   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
+	_label("WASD move   Shift run   Space jump (rises when swimming)   Ctrl dive   1-6 / wheel spell   Left click cast   E gather whorls   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
 
 func _msg(text: String, secs: float = 3.0) -> void:
 	if _msg_txt:
