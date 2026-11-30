@@ -11,7 +11,7 @@ from modkit import H, SLAB, WALL
 
 TAU = math.tau
 
-def arc_sector(B, cx, cy, r0, r1, z0, z1, a0, a1, mat):
+def arc_sector(B, cx, cy, r0, r1, z0, z1, a0, a1, mat, inner=None):
     """A solid curved block: the part of a ring between radii r0..r1, heights z0..z1, angles a0..a1."""
     if a1 - a0 < 1e-4 or z1 - z0 < 1e-4:
         return
@@ -21,9 +21,16 @@ def arc_sector(B, cx, cy, r0, r1, z0, z1, a0, a1, mat):
     steps = max(1, int(math.ceil((a1 - a0) / math.radians(7.5))))
     res = bmesh.ops.spin(bm, geom=[f] + list(f.edges) + vs, cent=(cx, cy, 0), axis=(0, 0, 1), angle=a1 - a0, steps=steps, use_merge=False, use_duplicate=False)
     mi = B._mi(mat)
+    mi_in = B._mi(inner) if inner else mi
     for g in res["geom_last"]:
         if isinstance(g, bmesh.types.BMFace):
             g.material_index = mi
+            if inner:
+                g.normal_update()
+                c = g.calc_center_median()
+                rad = Vector((c.x - cx, c.y - cy, 0.0))
+                if rad.length > 1e-6 and abs(rad.length - r0) < 0.02 and g.normal.dot(rad) < 0:
+                    g.material_index = mi_in
     f.material_index = mi
 
 def round_wall(cx, cy, z0, h, R, holes, t=WALL, mat="concrete"):
@@ -37,15 +44,15 @@ def round_wall(cx, cy, z0, h, R, holes, t=WALL, mat="concrete"):
     for i, hh in enumerate(hs):
         nxt = hs[(i + 1) % n]
         a_end = nxt["a"] - nxt["w"] / R / 2 + (TAU if i == n - 1 else 0)
-        arc_sector(S, cx, cy, R - t, R, z0, z0 + h, cur, a_end, mat)
+        arc_sector(S, cx, cy, R - t, R, z0, z0 + h, cur, a_end, mat, inner="plaster")
         cur = nxt["a"] + nxt["w"] / R / 2 + (TAU if i == n - 1 else 0)
     if not hs:
-        arc_sector(S, cx, cy, R - t, R, z0, z0 + h, 0, TAU, mat)
+        arc_sector(S, cx, cy, R - t, R, z0, z0 + h, 0, TAU, mat, inner="plaster")
     for hh in hs:
         a0 = hh["a"] - hh["w"] / R / 2
         a1 = hh["a"] + hh["w"] / R / 2
-        arc_sector(S, cx, cy, R - t, R, z0, z0 + hh["v0"], a0, a1, mat) if hh["v0"] > 0.02 else None
-        arc_sector(S, cx, cy, R - t, R, z0 + hh["v1"], z0 + h, a0, a1, mat)
+        arc_sector(S, cx, cy, R - t, R, z0, z0 + hh["v0"], a0, a1, mat, inner="plaster") if hh["v0"] > 0.02 else None
+        arc_sector(S, cx, cy, R - t, R, z0 + hh["v1"], z0 + h, a0, a1, mat, inner="plaster")
         # frame: slightly proud surround
         e = 0.07 / R
         arc_sector(S, cx, cy, R - t - 0.02, R + 0.04, z0 + hh["v1"], z0 + hh["v1"] + 0.09, a0 - e, a1 + e, "concrete_dark")
@@ -60,13 +67,13 @@ def round_wall(cx, cy, z0, h, R, holes, t=WALL, mat="concrete"):
         # record for vines / planters: approximate by centre point
         mk.WIN_ROUND.append(dict(cx=cx, cy=cy, R=R, a=hh["a"], w=hh["w"], z0=z0 + hh["v0"], z1=z0 + hh["v1"], kind=hh["kind"]))
 
-def round_slab(cx, cy, z_top, R, holes=(), over=0.12, mat="concrete"):
+def round_slab(cx, cy, z_top, R, holes=(), over=0.12, mat="concrete", top=None, bottom=None):
     """Round floor slab whose top is at z_top. holes: boxes (x0,x1,y0,y1) relative to (cx,cy) cut through it."""
     S = mk.S
     before = {f for f in S.bm.faces}
     me = bpy.data.meshes.new("slabtmp")
     bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=R + over, radius2=R + over, depth=SLAB,
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=R - WALL, radius2=R - WALL, depth=SLAB,
                           matrix=bpy.app.driver_namespace.get("I") or __import__("mathutils").Matrix.Translation((cx, cy, z_top - SLAB / 2)))
     bm.to_mesh(me); bm.free()
     ob = bpy.data.objects.new("slabtmp", me)
@@ -88,9 +95,14 @@ def round_slab(cx, cy, z_top, R, holes=(), over=0.12, mat="concrete"):
     S.bm.from_mesh(ob.data)
     bpy.data.objects.remove(ob)
     mi = S._mi(mat)
+    mt = S._mi(top) if top else mi
+    mb = S._mi(bottom) if bottom else mi
     for f in S.bm.faces:
         if f not in before:
-            f.material_index = mi
+            f.normal_update()
+            f.material_index = mt if f.normal.z > 0.9 else (mb if f.normal.z < -0.9 else mi)
+    # the part under and outside the wall ring stays plain concrete
+    arc_sector(S, cx, cy, R - WALL, R + over, z_top - SLAB, z_top, 0, TAU, mat)
 
 def dome_cap(cx, cy, z, R, rise=0.62, oculus=0.35):
     """A smooth domed roof with a rounded cornice ring at its foot and a glazed oculus."""
@@ -191,6 +203,59 @@ def add_curved_passage(cx, cy, z, a, length, width=1.6, h=2.7):
     S.box((mx + dx * length / 2, my + dy * length / 2, z + h + 0.15), (length + 0.4 if abs(dx) > 0.5 else width + 0.8, width + 0.8 if abs(dx) > 0.5 else length + 0.4, 0.3), "concrete")
     S.box((mx + dx * length / 2, my + dy * length / 2, z - SLAB / 2), (length if abs(dx) > 0.5 else width + 0.24, width + 0.24 if abs(dx) > 0.5 else length, SLAB), "concrete")
 
+
+# ----------------------------------------------------------------------------------------------
+# Furniture for round rooms: every piece stands against the curved wall (back to the wall, front to
+# the room), chairs face their table, nothing near doors or the stair well.
+# ----------------------------------------------------------------------------------------------
+def _polar(cx, cy, r, a):
+    return cx + r * math.cos(a), cy + r * math.sin(a)
+
+def _on_wall(cx, cy, z, r_in, a, model, h, lift=0.0):
+    """Back to the wall at angle a; returns (x, y, depth). Front models face -Z, so yaw gets +pi."""
+    w, d = mk.fp(model, h)
+    if model == "modern_arm_chair_01":
+        w, d = d, w
+        yaw = math.atan2(-math.sin(a), -math.cos(a))
+    else:
+        yaw = mk.face(-math.cos(a), -math.sin(a)) + math.pi
+    r = r_in - d / 2 - 0.22
+    x, y = _polar(cx, cy, r, a)
+    mk.prop(model, (x, y, z + lift), h, yaw)
+    return x, y, d, r
+
+def round_furnish(cx, cy, z, r_in, kind, a_deg, pot_deg=None):
+    a = math.radians(a_deg)
+    inward = (-math.cos(a), -math.sin(a))
+    if kind == "lounge":
+        x, y, d, r = _on_wall(cx, cy, z, r_in, a, "Sofa_01", 0.8)
+        ct = mk.fp("modern_coffee_table_01", 0.4)
+        tx, ty = _polar(cx, cy, r - d / 2 - 0.4 - ct[0] / 2, a)
+        mk.prop("modern_coffee_table_01", (tx, ty, z), 0.4, mk.face(*inward) + math.pi / 2)
+        _on_wall(cx, cy, z, r_in, a + math.radians(50), "modern_arm_chair_01", 0.85)
+    elif kind == "bed":
+        x, y, d, r = _on_wall(cx, cy, z, r_in, a, "vintage_day_bed", 0.85)
+        w = mk.fp("vintage_day_bed", 0.85)[0]
+        a2 = a + (w / 2 + 0.45) / (r_in - 0.5)
+        sx_, sy_, _, _ = _on_wall(cx, cy, z, r_in, a2, "side_table_01", 0.5)
+        mk.prop("desk_lamp_arm_01", (sx_, sy_, z + 0.5), 0.4, mk.face(*inward))
+    elif kind == "study":
+        x, y, d, r = _on_wall(cx, cy, z, r_in, a, "WoodenTable_01", 0.6)
+        mk.prop("desk_lamp_arm_01", (x, y, z + 0.6), 0.4, mk.face(*inward))
+        chx, chy = _polar(cx, cy, r - d / 2 - 0.42, a)
+        mk.prop_f("painted_wooden_chair_01", (chx, chy, z), 0.9, mk.face(math.cos(a), math.sin(a)))   # faces the desk
+    elif kind == "kitchen":
+        x, y, d, r = _on_wall(cx, cy, z, r_in, a, "dining_table", 0.72)
+        mk.prop("brass_pot_01", (x, y, z + 0.72), 0.2, 0.0)
+        for da in (-0.22, 0.22):
+            chx, chy = _polar(cx, cy, r - d / 2 - 0.4, a + da)
+            mk.prop_f("painted_wooden_chair_01", (chx, chy, z), 0.9, mk.face(math.cos(a), math.sin(a)))
+    if pot_deg is not None:
+        px, py = _polar(cx, cy, r_in - 0.4, math.radians(pot_deg))
+        mk.prop("planter_pot_clay", (px, py, z), 0.45)
+    mk.D.cyl((cx, cy, z + H - SLAB - 0.05), 0.25, 0.08, "glow", 12)
+    mk.LIGHTS.append((cx, cy, z + H - SLAB - 0.3))
+
 # ----------------------------------------------------------------------------------------------
 # Example building: smooth round tower
 # ----------------------------------------------------------------------------------------------
@@ -210,7 +275,7 @@ def build_tower(floors=5, R=3.6, seed=11):
         if 1 <= f <= floors - 1:
             # one clean opening: the three boxes overlap (touching faces would leave a paper-thin sheet in the slab)
             holes = [(0.4, 2.0, -2.0, 1.9), (-0.95, 0.5, 0.25, 1.9), (-0.95, 0.5, -0.9, 0.45)]
-        round_slab(cx, cy, zt, R, holes)
+        round_slab(cx, cy, zt, R, holes, top=("floor_wood" if f < floors else None), bottom=("ceiling" if f >= 1 else None))
     # the stairs: one U-stair per storey, stacked
     for f in range(floors - 1):
         mk.stair(cx, cy, f * H, mirror=False)
@@ -237,6 +302,10 @@ def build_tower(floors=5, R=3.6, seed=11):
             holes.append(dict(a=0.0, w=1.3, v0=0.0, v1=2.3, kind="door"))
             holes = [x for x in holes if abs(math.degrees(x["a"]) - 22.5) > 1 and abs(math.degrees(x["a"]) - 337.5) > 1]
         round_wall(cx, cy, z0, h, R, holes)
+    # interiors: everything in the west half, clear of the stair well (x > -1) and the doors (south, east)
+    rin = R - WALL
+    for f, (kind, ang, pot) in enumerate((("lounge", 180, 90), ("bed", 180, 110), ("study", 150, 60), ("kitchen", 180, 100), ("bed", 175, 90))):
+        round_furnish(cx, cy, f * H, rin, kind, ang, pot)
     # curved balcony on floor 2 (door at angle 0)
     round_balcony(cx, cy, 3 * H - 0.0 - 0.0 if False else 2 * H, R, math.radians(-38), math.radians(38))
     # dome on top
@@ -286,12 +355,15 @@ def build_dome_house(seed=21):
     R = 3.9
     cx = cy = 0.0
     # --- main round house: floor, walls, roof terrace
-    round_slab(cx, cy, 0.0, R)
-    round_slab(cx, cy, H, R)
+    round_slab(cx, cy, 0.0, R, top="floor_wood")
+    round_slab(cx, cy, H, R, bottom="ceiling")
     holes = [dict(a=math.radians(d), w=1.0, v0=0.9, v1=2.3, kind="win") for d in (130, 155, 205, 230)]
     holes.append(dict(a=math.radians(270), w=1.2, v0=0.0, v1=2.3, kind="door"))
     holes.append(dict(a=math.radians(180), w=1.2, v0=0.0, v1=2.3, kind="door"))    # to the satellite dome
     round_wall(cx, cy, 0.0, H - SLAB, R, holes)
+    # interiors
+    round_furnish(cx, cy, 0.0, R - WALL, "lounge", 0, 310)
+    round_furnish(cx, cy, 0.0, R - WALL, "kitchen", 90)
     # --- outside curved stair up to the roof terrace (starts east side, climbs CCW round to the north)
     a_start = math.radians(-35)
     a_end = outside_stair(cx, cy, R, a_start, math.radians(125), 0.0, H, 1.2, 16)
@@ -312,8 +384,8 @@ def build_dome_house(seed=21):
     # --- satellite dome to the west, joined by a short covered passage
     sx = -(R + 1.4 + 2.4)
     add_curved_passage(cx - R + 0.1, cy, 0.0, math.pi, 1.4 + 0.1)
-    round_slab(sx, cy, 0.0, 2.4)
-    round_slab(sx, cy, H - 0.2, 2.4)
+    round_slab(sx, cy, 0.0, 2.4, top="floor_wood")
+    round_slab(sx, cy, H - 0.2, 2.4, bottom="ceiling")
     sh = []
     for k in range(4):
         a = math.radians(45 + 90 * k)
@@ -324,6 +396,7 @@ def build_dome_house(seed=21):
     sh.append(dict(a=0.0, w=1.2, v0=0.0, v1=2.2, kind="door"))
     round_wall(sx, cy, 0.0, H - 0.2 - SLAB, 2.4, sh)
     dome_cap(sx, cy, H - 0.2, 2.4, 0.7, 0.3)
+    round_furnish(sx, cy, 0.0, 2.4 - WALL, "bed", 180, 90)
     # --- water: a downspout from the terrace edge into a barrel, and a garden pond in front of the door
     for ang in (math.radians(100), math.radians(235)):
         nx, ny = math.cos(ang), math.sin(ang)
