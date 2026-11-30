@@ -18,7 +18,7 @@ const GX := 300           # terrain grid vertices
 const GZ := 218
 const TIERS := 5
 const BOWL := Vector2(-8.0, 4.0)
-const CELL := 14.0 / S    # city block pitch in map units (14 m)
+const CELL := 12.0 / S    # city block pitch in map units (12 m: 7-9.5 m buildings with 2.5-5 m alleys)
 const TEX := "res://assets/textures/"
 
 var channels := []
@@ -61,10 +61,6 @@ func f_top(x: float, z: float) -> float:
 	t -= gauss(x, z, -50.0, -68.0, 10.0, 16.0)
 	t += 2.0 * ridge_noise(x, z) * smooth(0.1, 0.4, s)
 	t = maxf(t, 0.0)
-	var tt: float = t / 8.0
-	var fl: float = floorf(tt)
-	var terr: float = (fl + smooth(0.15, 1.0, tt - fl)) * 8.0
-	t = lerpf(t, terr, smooth(0.07, 0.25, s))
 	var land: float = smooth(0.08, 0.3, s)
 	var wall: float = maxf(smooth(-100.0, -134.0, x), 0.85 * smooth(-74.0, -98.0, z))
 	var crag: float = 1.0 + 0.16 * sin(x * 0.09 + z * 0.05) + 0.12 * sin(z * 0.13 - x * 0.07) + 0.08 * sin(x * 0.21 + z * 0.17)
@@ -79,37 +75,68 @@ func coast_h(x: float, z: float) -> float:
 	var s := coast_s(x, z)
 	var tp := f_top(x, z) + 0.8
 	var w: float = sqrt((x - BOWL.x) * (x - BOWL.x) + ((z - BOWL.y) / 0.9) * ((z - BOWL.y) / 0.9))
-	var u: float = smooth(12.0, 44.0, w)
-	var t: float = u * TIERS
-	var fl: float = floorf(t)
-	var u2: float = minf((fl + smooth(0.15, 1.0, t - fl)) / TIERS, 1.0)
-	var h: float = lerpf(2.2, tp, u2) if tp > 2.2 else tp
+	var u: float = smooth(10.0, 90.0, w)
+	var h: float = lerpf(2.2, tp, u) if tp > 2.2 else tp
 	var q: float = (1.0 - smooth(9.0, 14.0, absf(x - 46.0))) * (1.0 - smooth(24.0, 32.0, absf(z - 6.0)))
 	h = lerpf(h, 1.3, q)
 	return lerpf(-2.5, h, smooth(-0.02, 0.05, s))
 
+func _near_pt(pts: Array, p: Vector2) -> Vector2:
+	## distance to the polyline, and the fractional point index of the closest spot
+	var dmin := 1e9
+	var fi := 0.0
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var ab: Vector2 = pts[i + 1] - a
+		var t: float = clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var d: float = (p - (a + ab * t)).length()
+		if d < dmin:
+			dmin = d
+			fi = i + t
+	return Vector2(dmin, fi)
+
+func _prof_at(prof: Array, fi: float) -> float:
+	var i := mini(int(fi), prof.size() - 2)
+	return lerpf(prof[i], prof[i + 1], fi - i)
+
+const BANK := 3.0
+
 func carve(x: float, z: float) -> float:
+	## 0..1: how much of a river channel this spot is (used to keep buildings out of the water)
 	var c := 0.0
+	var p := Vector2(x, z)
 	for ch in channels:
 		var bb: Rect2 = ch.bb
-		var wmax: float = ch.w * 0.5 + 3.0
+		var wmax: float = ch.w * 0.5 + BANK
 		if x < bb.position.x - wmax or x > bb.end.x + wmax or z < bb.position.y - wmax or z > bb.end.y + wmax:
 			continue
-		var pts: Array = ch.pts
-		var dmin := 1e9
-		var p := Vector2(x, z)
-		for i in range(pts.size() - 1):
-			var a: Vector2 = pts[i]
-			var ab: Vector2 = pts[i + 1] - a
-			var t: float = clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-			dmin = minf(dmin, (p - (a + ab * t)).length())
-		c = maxf(c, ch.depth * (1.0 - smooth(ch.w * 0.5, ch.w * 0.5 + 3.0, dmin)))
+		var d: float = _near_pt(ch.pts, p).x
+		c = maxf(c, 1.0 - smooth(ch.w * 0.5, ch.w * 0.5 + BANK, d))
 	return c
 
 func height(x: float, z: float) -> float:
-	var h := coast_h(x, z) - carve(x, z)
-	var e: float = maxf(smooth(Z1 - 30.0, Z1, absf(z)), smooth(X0 + 30.0, X0, x))
-	return lerpf(h, -2.5, smooth(X1 - 8.0, X1, x))
+	## terrain height in map units: the hill, graded roads cut into it, rivers cut below the roads
+	var b := coast_h(x, z) * VS
+	var p := Vector2(x, z)
+	for r in paths:
+		var bb: Rect2 = r.bb
+		var wmax: float = r.w * 0.5 + BANK
+		if x < bb.position.x - wmax or x > bb.end.x + wmax or z < bb.position.y - wmax or z > bb.end.y + wmax:
+			continue
+		var nf := _near_pt(r.pts, p)
+		var blend: float = 1.0 - smooth(r.w * 0.5, r.w * 0.5 + BANK, nf.x)
+		if blend > 0.0:
+			b = lerpf(b, _prof_at(r.prof, nf.y), blend)
+	for ch in channels:
+		var bb2: Rect2 = ch.bb
+		var wmax2: float = ch.w * 0.5 + BANK
+		if x < bb2.position.x - wmax2 or x > bb2.end.x + wmax2 or z < bb2.position.y - wmax2 or z > bb2.end.y + wmax2:
+			continue
+		var nf2 := _near_pt(ch.pts, p)
+		var blend2: float = 1.0 - smooth(ch.w * 0.5, ch.w * 0.5 + BANK, nf2.x)
+		if blend2 > 0.0:
+			b = lerpf(b, minf(b, _prof_at(ch.prof, nf2.y)), blend2)
+	return lerpf(b, -2.5 * VS, smooth(X1 - 8.0, X1, x)) / VS
 
 func gy(x: float, z: float) -> float:
 	## ground height in metres at a map position
@@ -140,29 +167,211 @@ func _line(p: Array) -> Array:
 	out.append(p[p.size() - 1])
 	return out
 
-func _switch(a: Vector2, b: Vector2, amp: float, turns: float, w: float) -> Dictionary:
-	var pts := []
-	var n := 120
+func _switch_pts(a: Vector2, b: Vector2, amp: float, turns: float) -> Array:
+	## a straight baseline from a to b with hairpin turns, packed where the hill is steep
+	var n := 400
 	var dirv := (b - a).normalized()
 	var nrm := Vector2(-dirv.y, dirv.x)
+	var hs := []
+	for i in n + 1:
+		var q := a.lerp(b, float(i) / n)
+		hs.append(coast_h(q.x, q.y) * VS)
+	var wgt := [0.0]
+	for i in range(1, n + 1):
+		wgt.append(wgt[i - 1] + maxf(absf(hs[i] - hs[i - 1]), 0.02))
+	var tot: float = wgt[n]
+	var pts := []
 	for i in n + 1:
 		var t := float(i) / n
-		var env: float = sin(t * PI) * 0.8 + 0.2
-		pts.append(a.lerp(b, t) + nrm * amp * env * sin(t * TAU * turns * 0.5))
-	return {"pts": pts, "w": w}
+		var env: float = clampf(sin(t * PI) * 2.0, 0.0, 1.0)
+		var wv: float = wgt[i] / tot
+		pts.append(a.lerp(b, t) + nrm * amp * env * sin(PI * turns * wv))
+	return pts
+
+func _len_m(pts: Array) -> float:
+	var l := 0.0
+	for i in range(pts.size() - 1):
+		l += (pts[i] as Vector2).distance_to(pts[i + 1]) * S
+	return l
+
+func _road(pts: Array, w: float) -> Dictionary:
+	## grade a road: its surface follows the hill but never climbs faster than ROAD_MAX_GRADE
+	var n := pts.size()
+	var base := []
+	var ds := []
+	for i in n:
+		var q: Vector2 = pts[i]
+		base.append(coast_h(q.x, q.y) * VS)
+		ds.append((pts[i] as Vector2).distance_to(pts[mini(i + 1, n - 1)]) * S)
+	var prof := base.duplicate()
+	var g := ScaleRef.ROAD_MAX_GRADE
+	for i in range(1, n):
+		prof[i] = clampf(prof[i], prof[i - 1] - g * ds[i - 1], prof[i - 1] + g * ds[i - 1])
+	prof[n - 1] = base[n - 1]
+	for i in range(n - 2, -1, -1):
+		prof[i] = clampf(prof[i], prof[i + 1] - g * ds[i], prof[i + 1] + g * ds[i])
+	return {"pts": pts, "w": w, "prof": prof}
+
+# ---- road finding: a walkable route over the hill, found by search (A*) with a grade limit ----
+const RGRID := 2.5
+
+func _heap_push(h: Array, pri: float, node: int) -> void:
+	h.append([pri, node])
+	var i := h.size() - 1
+	while i > 0:
+		var par := (i - 1) / 2
+		if h[par][0] <= h[i][0]:
+			break
+		var t = h[par]
+		h[par] = h[i]
+		h[i] = t
+		i = par
+
+func _heap_pop(h: Array) -> Array:
+	var top: Array = h[0]
+	var last: Array = h.pop_back()
+	if h.size() > 0:
+		h[0] = last
+		var i := 0
+		while true:
+			var l := i * 2 + 1
+			var r := l + 1
+			var m := i
+			if l < h.size() and h[l][0] < h[m][0]:
+				m = l
+			if r < h.size() and h[r][0] < h[m][0]:
+				m = r
+			if m == i:
+				break
+			var t = h[m]
+			h[m] = h[i]
+			h[i] = t
+			i = m
+	return top
+
+func _switchback_road(a: Vector2, b: Vector2, _amp: float, w: float) -> Dictionary:
+	var nx := int((X1 - X0) / RGRID) + 1
+	var nz := int((Z1 - Z0) / RGRID) + 1
+	var hm := PackedFloat32Array()
+	hm.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			hm[j * nx + i] = coast_h(X0 + i * RGRID, Z0 + j * RGRID) * VS
+	var sa := Vector2i(int(round((a.x - X0) / RGRID)), int(round((a.y - Z0) / RGRID)))
+	var sb := Vector2i(int(round((b.x - X0) / RGRID)), int(round((b.y - Z0) / RGRID)))
+	var start := sa.y * nx + sa.x
+	var goal := sb.y * nx + sb.x
+	var dist := PackedFloat32Array()
+	dist.resize(nx * nz)
+	dist.fill(1e30)
+	var came := PackedInt32Array()
+	came.resize(nx * nz)
+	came.fill(-1)
+	var heap := []
+	dist[start] = 0.0
+	_heap_push(heap, 0.0, start)
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1), Vector2i(2, 1), Vector2i(2, -1), Vector2i(-2, 1), Vector2i(-2, -1), Vector2i(1, 2), Vector2i(1, -2), Vector2i(-1, 2), Vector2i(-1, -2)]
+	var maxg := 0.6
+	var found := false
+	while heap.size() > 0:
+		var cur: Array = _heap_pop(heap)
+		var u: int = cur[1]
+		if u == goal:
+			found = true
+			break
+		if cur[0] - 0.0 > dist[u] + _hh(u, goal, nx) + 0.001:
+			continue
+		var ux := u % nx
+		var uz := u / nx
+		for d in dirs:
+			var vx: int = ux + d.x
+			var vz: int = uz + d.y
+			if vx < 0 or vz < 0 or vx >= nx or vz >= nz:
+				continue
+			var v := vz * nx + vx
+			var run: float = Vector2(d.x, d.y).length() * RGRID * S
+			var dh: float = absf(hm[v] - hm[u])
+			if dh / run > maxg:
+				continue
+			if hm[v] < 1.6 and v != goal:
+				continue
+			var wetk := 1.0
+			if carve(X0 + vx * RGRID, Z0 + vz * RGRID) > 0.01:
+				wetk = 8.0
+			var nd: float = dist[u] + run * wetk * (1.0 + 14.0 * maxf(0.0, dh / run - 0.08))
+			if nd < dist[v]:
+				dist[v] = nd
+				came[v] = u
+				_heap_push(heap, nd + _hh(v, goal, nx), v)
+	if not found:
+		print("road ", a, "->", b, ": NO route within ", maxg * 100.0, " % grade")
+		return _road(_switch_pts(a, b, 6.0, 20.0), w)
+	var nodes := []
+	var c := goal
+	while c != -1:
+		nodes.append(Vector2(X0 + (c % nx) * RGRID, Z0 + (c / nx) * RGRID))
+		c = came[c]
+	nodes.reverse()
+	nodes[0] = a
+	nodes[nodes.size() - 1] = b
+	# thin the nodes a little and smooth the corners
+	var thin := []
+	for k in nodes.size():
+		if k % 2 == 0 or k == nodes.size() - 1:
+			thin.append(nodes[k])
+	var pts := _line(thin)
+	var rd := _road(pts, w)
+	var dev := 0.0
+	for k in pts.size():
+		var q: Vector2 = pts[k]
+		dev = maxf(dev, absf(rd.prof[k] - coast_h(q.x, q.y) * VS))
+	print("road ", a, "->", b, ": length ", snappedf(_len_m(pts), 1.0), " m, max cut/fill ", snappedf(dev, 0.1), " m")
+	return rd
+
+func _hh(u: int, goal: int, nx: int) -> float:
+	# straight-line distance (a lower bound on the cost)
+	var dx := float((u % nx) - (goal % nx))
+	var dz := float((u / nx) - (goal / nx))
+	return sqrt(dx * dx + dz * dz) * RGRID * S
+
+func _grade_channel(ch: Dictionary, depth: float, parent = null) -> void:
+	## a river bed that only ever flows downhill: it never rises, and never drops faster than a rapids
+	var pts: Array = ch.pts
+	var n := pts.size()
+	var prof := []
+	var ds := []
+	for i in n:
+		var q: Vector2 = pts[i]
+		var bed: float = coast_h(q.x, q.y) * VS - depth
+		prof.append(bed if i == 0 else minf(prof[i - 1], bed))
+		ds.append((pts[i] as Vector2).distance_to(pts[mini(i + 1, n - 1)]) * S)
+	if parent != null:
+		var nf := _near_pt(parent.pts, pts[n - 1])
+		prof[n - 1] = minf(prof[n - 1], _prof_at(parent.prof, nf.y) + 0.4)
+	for i in range(n - 2, -1, -1):
+		prof[i] = minf(prof[i], prof[i + 1] + 0.22 * ds[i])
+	ch["prof"] = prof
 
 func _setup_net() -> void:
-	var river := [Vector2(-66, -32), Vector2(-56, -20), Vector2(-44, -8), Vector2(-30, 0), Vector2(-14, 4), Vector2(0, 5), Vector2(22, 3), Vector2(44, 6), Vector2(62, 6)]
-	channels.append({"pts": _line(river), "w": 4.0, "depth": 1.6})
-	channels.append({"pts": _line([Vector2(-76, -38), Vector2(-66, -32)]), "w": 9.0, "depth": 2.2})
-	channels.append({"pts": _line([Vector2(-52, -78), Vector2(-46, -58), Vector2(-34, -38), Vector2(-20, -18), Vector2(-14, 2)]), "w": 2.2, "depth": 1.2})
-	channels.append({"pts": _line([Vector2(-72, 52), Vector2(-48, 38), Vector2(-28, 22), Vector2(-14, 8)]), "w": 1.8, "depth": 1.1})
-	for ch in channels:
+	var river := {"pts": _line([Vector2(-66, -32), Vector2(-56, -20), Vector2(-44, -8), Vector2(-30, 0), Vector2(-14, 4), Vector2(0, 5), Vector2(22, 3), Vector2(36, 6), Vector2(40, 6)]), "w": 4.0}
+	var lake := {"pts": _line([Vector2(-76, -38), Vector2(-66, -32)]), "w": 9.0}
+	var north := {"pts": _line([Vector2(-52, -78), Vector2(-46, -58), Vector2(-34, -38), Vector2(-20, -18), Vector2(-14, 2)]), "w": 2.2}
+	var south := {"pts": _line([Vector2(-72, 52), Vector2(-48, 38), Vector2(-28, 22), Vector2(-14, 8)]), "w": 1.8}
+	for ch in [river, lake, north, south]:
 		ch["bb"] = _bbox(ch.pts)
-	paths.append(_switch(Vector2(-78, -50), Vector2(52, -2), 11.0, 11.0, 1.7))
-	paths.append(_switch(Vector2(-70, 52), Vector2(48, 22), 10.0, 9.0, 1.7))
-	paths.append({"pts": _line([Vector2(48, -16), Vector2(42, -34), Vector2(34, -50), Vector2(30, -62)]), "w": 1.5})
-	paths.append({"pts": _line([Vector2(48, 36), Vector2(44, 48), Vector2(38, 60)]), "w": 1.5})
+	_grade_channel(river, 3.2)
+	_grade_channel(lake, 3.2)
+	# the lake sits at the head of the river, so its bed matches the river's first point
+	lake.prof[lake.prof.size() - 1] = river.prof[0]
+	_grade_channel(north, 2.2, river)
+	_grade_channel(south, 2.0, river)
+	channels = [river, lake, north, south]
+	# roads, graded and cut into the hill
+	var r1 := _switchback_road(Vector2(-78, -50), Vector2(52, -2), 6.0, 1.7)
+	var r2 := _switchback_road(Vector2(-95, 25), Vector2(48, 22), 6.0, 1.7)
+	var r3 := _road(_line([Vector2(48, -16), Vector2(42, -34), Vector2(34, -50), Vector2(30, -62)]), 1.5)
+	var r4 := _road(_line([Vector2(48, 36), Vector2(44, 48), Vector2(38, 60)]), 1.5)
+	paths = [r1, r2, r3, r4]
 	for pth in paths:
 		pth["bb"] = _bbox(pth.pts)
 
@@ -268,6 +477,8 @@ func _ready() -> void:
 	_city_meshes()
 	_groves()
 	_harbour()
+	_reference_lineup()
+	_lamps()
 	_bridges()
 	_aqueduct()
 	_heroes()
@@ -328,10 +539,10 @@ func _plan_city() -> void:
 			var cz := z + CELL * 0.5
 			z += CELL
 			var h := height(cx, cz)
-			if h < 4.5 or h > 64.0 or carve(cx, cz) > 0.05 or _near_net(cx, cz, 1.2):
+			if h < 4.5 or h > 64.0 or carve(cx, cz) > 0.05 or _near_net(cx, cz, 2.3):
 				continue
 			var sl: float = maxf(absf(height(cx + 3, cz) - h), absf(height(cx, cz + 3) - h)) / 3.0
-			if sl > 2.2:
+			if sl > 0.9:
 				continue
 			var in_grove := false
 			for g in groves:
@@ -352,17 +563,17 @@ func _plan_city() -> void:
 			if randf() < 0.06:
 				occupied.erase(cell)
 				continue
-			var w := randf_range(8.2, 11.0)
-			var d := randf_range(8.2, 11.0)
+			var w := randf_range(7.0, 9.4)
+			var d := randf_range(7.0, 9.4)
 			var gm := h * VS
 			var floors := 2 + randi() % 3
 			if gm < 40.0 and randf() < 0.4:
 				floors += 1
 			var tower := randf() < 0.07
 			var b := {"w": w, "d": d, "floors": floors, "yaw": randf_range(-0.1, 0.1), "col": walls[randi() % walls.size()], "tower": tower}
-			b["hgt"] = floors * 3.1 + 0.9
+			b["hgt"] = floors * ScaleRef.STOREY + 0.9
 			if tower:
-				b["rad"] = randf_range(3.4, 4.4)
+				b["rad"] = randf_range(3.0, 3.8)
 				b["hgt"] = randf_range(24.0, 38.0)
 			b["pos"] = Vector3(cx * S, gm - 0.4, cz * S)
 			bldgs.append(b)
@@ -507,7 +718,7 @@ func _sea() -> void:
 	far.position = Vector3(-3600, 20.0, 0)
 	add_child(far)
 
-func _ribbon(pts: Array, w: float, lift: float, m: Material, collide := false) -> void:
+func _ribbon(pts: Array, w: float, lift: float, m: Material, ys = null) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pl := Vector3.ZERO
@@ -517,7 +728,7 @@ func _ribbon(pts: Array, w: float, lift: float, m: Material, collide := false) -
 		var dirv: Vector2 = (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
 		var nrm := Vector2(-dirv.y, dirv.x)
 		var hw: float = w * 0.5
-		var y: float = gy(p.x, p.y) + lift
+		var y: float = (ys[i] + lift) if ys != null else (gy(p.x, p.y) + lift)
 		var l := Vector3((p.x + nrm.x * hw) * S, y, (p.y + nrm.y * hw) * S)
 		var r := Vector3((p.x - nrm.x * hw) * S, y, (p.y - nrm.y * hw) * S)
 		if i > 0:
@@ -533,24 +744,81 @@ func _ribbon(pts: Array, w: float, lift: float, m: Material, collide := false) -
 
 func _water() -> void:
 	for ch in channels:
-		_ribbon(ch.pts, ch.w, 0.7, _water_mat())
+		_ribbon(ch.pts, ch.w + 0.6, 1.1, _water_mat(), ch.prof)
 
 func _roads() -> void:
 	var m := _pbr("cobblestone_pavement", 0.3, Color(0.8, 0.78, 0.74))
+	var deck := _pbr("rock_wall_08", 0.15, Color(0.9, 0.88, 0.82))
 	for pth in paths:
-		_ribbon(pth.pts, pth.w, 0.15, m)
+		_ribbon(pth.pts, pth.w, 0.12, m, pth.prof)
+		# where a road crosses a river, carry it on a stone deck (one solid piece per crossing)
+		var pts: Array = pth.pts
+		var run_start := -1
+		for i in range(pts.size() + 1):
+			var wet := false
+			if i < pts.size():
+				var qq: Vector2 = pts[i]
+				wet = carve(qq.x, qq.y) > 0.2
+			if wet and run_start < 0:
+				run_start = maxi(i - 2, 0)
+			elif not wet and run_start >= 0:
+				_deck(pts, pth.prof, pth.w, run_start, mini(i + 2, pts.size() - 1), deck)
+				run_start = -1
+
+func _deck(pts: Array, prof: Array, w: float, i0: int, i1: int, m: Material) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw: float = w * 0.5 * S + 0.5
+	var thick := 1.3
+	var tl := []
+	var tr := []
+	for i in range(i0, i1 + 1):
+		var q: Vector2 = pts[i]
+		var dirv: Vector2 = (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
+		var nrm := Vector2(-dirv.y, dirv.x)
+		var c := Vector3(q.x * S, prof[i] + 0.05, q.y * S)
+		tl.append(c + Vector3(nrm.x, 0, nrm.y) * hw)
+		tr.append(c - Vector3(nrm.x, 0, nrm.y) * hw)
+	for k in range(tl.size() - 1):
+		var a: Vector3 = tl[k]
+		var b: Vector3 = tr[k]
+		var c2: Vector3 = tl[k + 1]
+		var d: Vector3 = tr[k + 1]
+		var dn := Vector3(0, -thick, 0)
+		# top, bottom and both sides
+		for tri in [[a, b, c2], [c2, b, d], [a + dn, c2 + dn, b + dn], [c2 + dn, d + dn, b + dn], [a, c2, a + dn], [c2, c2 + dn, a + dn], [b, b + dn, d], [d, b + dn, d + dn]]:
+			for v in tri:
+				st.add_vertex(v)
+	st.generate_normals()
+	var mesh := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	add_child(mi)
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shp := mesh.create_trimesh_shape()
+	shp.backface_collision = true
+	cs.shape = shp
+	sb.add_child(cs)
+	mi.add_child(sb)
 
 func _check_roads() -> void:
 	for k in paths.size():
 		var pts: Array = paths[k].pts
+		var prof: Array = paths[k].prof
 		var worst := 0.0
 		for i in range(0, pts.size() - 1):
-			var a: Vector2 = pts[i]
-			var b: Vector2 = pts[i + 1]
-			var run: float = a.distance_to(b) * S
+			var run: float = (pts[i] as Vector2).distance_to(pts[i + 1]) * S
 			if run > 0.5:
-				worst = maxf(worst, absf(gy(b.x, b.y) - gy(a.x, a.y)) / run)
-		print("road ", k, " steepest ", snappedf(worst, 0.01), " (", snappedf(rad_to_deg(atan(worst)), 1.0), " deg)")
+				worst = maxf(worst, absf(prof[i + 1] - prof[i]) / run)
+		print("road ", k, " steepest grade ", snappedf(worst * 100.0, 0.1), " %")
+	for k in channels.size():
+		var prof: Array = channels[k].prof
+		var up := 0.0
+		for i in range(1, prof.size()):
+			up = maxf(up, prof[i] - prof[i - 1])
+		print("river ", k, " fall ", snappedf(prof[0] - prof[prof.size() - 1], 0.1), " m, largest rise along flow ", snappedf(up, 0.01), " m")
 
 # ---------------------------------------------------------------- city meshes
 func _city_meshes() -> void:
@@ -634,12 +902,12 @@ func _city_meshes() -> void:
 					for q in nwin:
 						var off: float = (q - (nwin - 1) * 0.5) * 3.2
 						if f == 0 and k == door_face and q == nwin / 2:
-							door_x.append(Transform3D(Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(1.5, 2.5, 0.25)), p + nrm * (half + 0.05) + tg * off + Vector3(0, 1.45, 0)))
+							door_x.append(Transform3D(Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(ScaleRef.DOOR.x, ScaleRef.DOOR.y, 0.25)), p + nrm * (half + 0.05) + tg * off + Vector3(0, ScaleRef.DOOR.y * 0.5, 0)))
 							door_c.append(Color(0.4, 0.26, 0.15))
 							continue
-						var wy: float = f * 3.1 + 1.9
+						var wy: float = f * ScaleRef.STOREY + ScaleRef.WINDOW_SILL + ScaleRef.WINDOW.y * 0.5 + 0.9
 						var wp: Vector3 = p + nrm * (half + 0.04) + tg * off + Vector3(0, wy, 0)
-						win_x.append(Transform3D(Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(1.05, 1.5, 0.2)), wp))
+						win_x.append(Transform3D(Basis(Vector3.UP, ang) * Basis.from_scale(Vector3(ScaleRef.WINDOW.x, ScaleRef.WINDOW.y, 0.2)), wp))
 						win_c.append(Color(0.1, 0.2, 0.26))
 						if (q + f + k) % 3 == 0:
 							var sc: Color = shutter_cols[(q + k) % 4]
@@ -759,82 +1027,219 @@ func _groves() -> void:
 	_mm(sph, cr_x, cr_c, _pbr("leafy_grass", 0.25, Color.WHITE, 0.9, true))
 	_mm(sph, fl_x, fl_c, _vcol_mat(0.7))
 
-# ---------------------------------------------------------------- harbour
+# ---------------------------------------------------------------- harbour (real sizes, see ScaleRef)
+const PH := "res://assets/models/polyhaven/"
+
+func _prop(name: String, pos: Vector3, yaw := 0.0, parent: Node = null, scale := 1.0) -> Node3D:
+	var ps := load(PH + name + "/" + name + ".gltf") as PackedScene
+	var n: Node3D = ps.instantiate()
+	n.position = pos
+	n.rotation.y = yaw
+	n.scale = Vector3.ONE * scale
+	(parent if parent else self).add_child(n)
+	return n
+
+func _solid_box(parent: Node, pos: Vector3, size: Vector3, yaw := 0.0) -> void:
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	sb.add_child(cs)
+	sb.position = pos
+	sb.rotation.y = yaw
+	parent.add_child(sb)
+
+func _container(parent: Node, pos: Vector3, yaw: float, col: Color, big := false) -> void:
+	## an ISO 668 container: 6.058 (or 12.192) x 2.591 x 2.438 m, with ribbed sides and door end
+	var d: Vector3 = ScaleRef.CONTAINER_40 if big else ScaleRef.CONTAINER_20
+	var n := Node3D.new()
+	n.position = pos
+	n.rotation.y = yaw
+	parent.add_child(n)
+	var m := _pbr("corrugated_iron_03", 0.9, col, 0.55)
+	_box(n, Vector3(0, d.y * 0.5, 0), Vector3(d.x, d.y, d.z), m)
+	var dm := _mat(col.darkened(0.35), 0.5)
+	_box(n, Vector3(d.x * 0.5 + 0.03, d.y * 0.5, 0), Vector3(0.08, d.y - 0.2, d.z - 0.15), dm)
+	for k in 2:
+		_box(n, Vector3(d.x * 0.5 + 0.1, d.y * 0.5, (k - 0.5) * 0.9), Vector3(0.06, d.y - 0.3, 0.05), _mat(Color(0.55, 0.55, 0.55), 0.4))
+	_solid_box(n, Vector3(0, d.y * 0.5, 0), d)
+
 func _harbour() -> void:
 	var stone := _pbr("cobblestone_pavement", 0.3, Color(0.8, 0.78, 0.74))
-	var plank := _pbr("brown_planks_03", 0.3, Color(0.9, 0.8, 0.65))
+	var plank := _pbr("brown_planks_03", 0.4, Color(0.9, 0.8, 0.65))
 	var q := Node3D.new()
 	q.name = "Harbour"
 	add_child(q)
-	# quay apron reaching out over the water (top at ~2.9 m above sea level)
-	var qy := 2.7
-	_box(q, Vector3(52.0 * S, qy - 1.6, 6.0 * S), Vector3(22.0 * S, 3.2, 56.0 * S), stone, 0.0, true)
-	for pz in [-14.0, -2.0, 10.0, 22.0]:
-		_box(q, Vector3(70.0 * S, qy - 0.5, pz * S), Vector3(26.0 * S, 1.0, 10.0), plank, 0.0, true)
-	var hulls := [Color(0.55, 0.12, 0.1), Color(0.12, 0.3, 0.4), Color(0.3, 0.3, 0.32), Color(0.5, 0.4, 0.15)]
-	var spots := [Vector3(70.0 * S, 0, -8.0 * S), Vector3(72.0 * S, 0, 4.0 * S), Vector3(68.0 * S, 0, 16.0 * S), Vector3(100.0 * S, 0, 10.0 * S)]
-	for i in spots.size():
-		var sp: Vector3 = spots[i]
-		var big := 1.5 if i == 3 else 1.0
-		var hull := _box(q, sp + Vector3(0, 0.5, 0), Vector3(58.0, 7.0, 11.0) * big, _mat(hulls[i]), 0.0, true)
-		_box(q, sp + Vector3(-12.0 * big, 6.5 * big, 0), Vector3(14.0, 6.0, 9.0) * big, _mat(Color(0.8, 0.77, 0.7)), 0.0, true)
-		_box(q, sp + Vector3(8.0 * big, 12.0 * big, 0), Vector3(0.8, 18.0, 0.8) * big, _mat(Color(0.35, 0.25, 0.15)))
-	# warehouses
-	for k in 4:
-		var wz := (-16.0 + k * 13.0) * S
-		_box(q, Vector3(38.0 * S, qy + 5.0, wz), Vector3(27.0, 10.0, 27.0), _pbr("clay_plaster", 0.3, Color(0.95, 0.85, 0.65)), 0.0, true)
-		_box(q, Vector3(38.0 * S, qy + 10.6, wz), Vector3(29.0, 1.4, 29.0), _pbr("roof_tiles_14", 0.4, Color(1.0, 0.6, 0.5)))
-		_box(q, Vector3(38.0 * S + 13.6, qy + 3.0, wz), Vector3(0.4, 5.0, 8.0), _mat(Color(0.35, 0.25, 0.18)))
-	# container stacks (real container size 6 x 2.6 x 2.4)
-	var cols := [Color(0.65, 0.2, 0.15), Color(0.15, 0.42, 0.55), Color(0.6, 0.5, 0.12), Color(0.22, 0.48, 0.28)]
-	var ctn := _pbr("corrugated_iron_03", 0.4, Color.WHITE, 0.6, false)
-	for k in 26:
-		var cx := (50.0 + randf() * 5.0) * S
-		var cz := (-20.0 + randf() * 52.0) * S
-		for lv in 1 + randi() % 3:
-			var cm := ctn.duplicate()
-			cm.albedo_color = cols[randi() % 4]
-			_box(q, Vector3(cx, qy + 1.3 + lv * 2.6, cz), Vector3(6.0, 2.6, 2.4), cm, 0.0 if randi() % 2 == 0 else PI * 0.5, lv == 0)
-	# gantry cranes
+	var qy: float = ScaleRef.QUAY_HEIGHT
+	# quay apron: top at 2.2 m above the sea
+	_box(q, Vector3(156.0, qy - 1.5, 18.0), Vector3(66.0, 3.0, 168.0), stone, 0.0, true)
+	# quay edge bollards and street lamps every 18 m
+	for z in range(-60, 100, 18):
+		_box(q, Vector3(188.0, qy + 0.3, z), Vector3(0.5, 0.6, 0.5), _mat(Color(0.2, 0.2, 0.22), 0.5))
+		if z % 36 == 0 or z % 36 == -18:
+			_prop("street_lamp_01", Vector3(187.0, qy, z + 9.0), PI * 0.5, q)
+	# four piers: 4 m wide timber walkways on piles, with a ship tied up beside each
+	var pier_z := [-42.0, -6.0, 30.0, 66.0]
+	for i in pier_z.size():
+		var pz: float = pier_z[i]
+		_box(q, Vector3(214.0, qy - 0.45, pz), Vector3(52.0, 0.3, 4.0), plank, 0.0, true)
+		for k in 9:
+			_box(q, Vector3(190.0 + k * 6.0, qy - 2.2, pz - 1.7), Vector3(0.35, 4.4, 0.35), _mat(Color(0.25, 0.17, 0.1)))
+			_box(q, Vector3(190.0 + k * 6.0, qy - 2.2, pz + 1.7), Vector3(0.35, 4.4, 0.35), _mat(Color(0.25, 0.17, 0.1)))
+		if i < 3:
+			var sp := _prop("dutch_ship_medium", Vector3(214.0, -1.0, pz + 5.6), 0.0, q)
+			_solid_box(q, Vector3(214.0, 0.5, pz + 5.6), Vector3(24.0, 3.0, 6.8))
+	var far := _prop("dutch_ship_medium", Vector3(330.0, -1.0, 40.0), 0.6, q)
+	# warehouses: 30 x 16 m, 6.5 m walls, gabled roof, roll-up doors 4 x 4.2 m facing the water
+	var wall := _pbr("speckle_wall", 0.3, Color(1.05, 0.95, 0.8))
+	var roof := _pbr("roof_tiles_14", 0.4, Color(1.0, 0.62, 0.5))
+	var door_m := _pbr("corrugated_iron_03", 0.8, Color(0.4, 0.5, 0.45), 0.6)
+	for wz in [-56.0, -34.0, 46.0]:
+		var wx := 150.0
+		_box(q, Vector3(wx, qy + 3.25, wz), Vector3(30.0, 6.5, 16.0), wall, 0.0, true)
+		var prism := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(16.6, 3.2, 30.8)
+		prism.mesh = pm
+		prism.material_override = roof
+		prism.position = Vector3(wx, qy + 6.5 + 1.6, wz)
+		prism.rotation.y = PI * 0.5
+		q.add_child(prism)
+		_box(q, Vector3(wx + 15.05, qy + 2.1, wz - 4.0), Vector3(0.15, ScaleRef.GARAGE_DOOR.y, ScaleRef.GARAGE_DOOR.x), door_m)
+		_box(q, Vector3(wx + 15.05, qy + 1.05, wz + 5.0), Vector3(0.15, ScaleRef.DOOR.y, ScaleRef.DOOR.x), _mat(Color(0.4, 0.26, 0.15)))
+		for k in 5:
+			_box(q, Vector3(wx + 15.05, qy + 4.4, wz - 7.0 + k * 3.6), Vector3(0.15, 1.1, 1.2), _mat(Color(0.1, 0.2, 0.26), 0.15))
+	# container yard: 20 ft boxes in rows, up to three high
+	var cols := [Color(0.75, 0.22, 0.17), Color(0.2, 0.5, 0.62), Color(0.78, 0.65, 0.18), Color(0.28, 0.55, 0.33), Color(0.85, 0.85, 0.82)]
+	seed(33)
+	for zi in 30:
+		var cz := -64.0 + zi * 2.7
+		if cz > 96.0:
+			break
+		for xi in 2:
+			if randf() < 0.3:
+				continue
+			var h := 1 + randi() % 3
+			var cx := 172.0 + xi * 6.6
+			var col: Color = cols[randi() % cols.size()]
+			for lv in h:
+				_container(q, Vector3(cx, qy + lv * ScaleRef.CONTAINER_20.y, cz), 0.0, col.lightened(randf() * 0.1))
+	# crates and barrels around the warehouse doors (Poly Haven models are real size)
+	for k in 14:
+		var cp := Vector3(168.0 + randf() * 3.0, qy, -56.0 + randf() * 110.0)
+		_prop("wooden_crate_0%d" % (1 + randi() % 2), cp, randf() * TAU, q)
+	for k in 8:
+		_prop("wooden_barrels_01", Vector3(167.0 + randf() * 2.0, qy, -56.0 + randf() * 110.0), randf() * TAU, q)
+	# harbour cranes: 5 m base, 14 m tower, 18 m jib reaching over the ship
 	var cm2 := _mat(Color(0.85, 0.42, 0.1), 0.6)
-	for cz in [-8.0, 4.0, 16.0]:
-		for sz in [-6.0, 6.0]:
-			_box(q, Vector3(60.0 * S, qy + 16.0, cz * S + sz), Vector3(1.4, 32.0, 1.4), cm2)
-		_box(q, Vector3(66.0 * S, qy + 32.0, cz * S), Vector3(60.0, 2.0, 14.0), cm2)
-	# lighthouse on the south headland
+	for cz in pier_z:
+		var cx := 186.0
+		_box(q, Vector3(cx, qy + 0.75, cz - 8.0), Vector3(4.0, 1.5, 4.0), _mat(Color(0.3, 0.3, 0.32)), 0.0, true)
+		_box(q, Vector3(cx, qy + 8.0, cz - 8.0), Vector3(1.6, 13.0, 1.6), cm2, 0.0, true)
+		_box(q, Vector3(cx + 7.0, qy + 14.5, cz - 8.0), Vector3(20.0, 1.0, 1.2), cm2)
+		_box(q, Vector3(cx - 4.0, qy + 14.0, cz - 8.0), Vector3(4.0, 2.0, 2.0), _mat(Color(0.35, 0.35, 0.37)))
+	_lighthouse()
+
+func _lighthouse() -> void:
+	## a small stone lighthouse: 20 m tall, 6 m across at the base
 	var lh := W(30.0, 70.0)
-	for k in 5:
+	var white := _pbr("clay_plaster", 0.4, Color(1.0, 0.97, 0.9))
+	var red := _mat(Color(0.7, 0.18, 0.14))
+	for k in 4:
 		var seg := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = 3.8 - k * 0.45
-		cyl.bottom_radius = 4.3 - k * 0.45
-		cyl.height = 9.0
+		cyl.top_radius = 2.6 - k * 0.3
+		cyl.bottom_radius = 3.0 - k * 0.3
+		cyl.height = 5.0
 		seg.mesh = cyl
-		seg.material_override = _mat(Color(0.95, 0.93, 0.88) if k % 2 == 0 else Color(0.8, 0.2, 0.15))
-		seg.position = lh + Vector3(0, 4.5 + k * 9.0, 0)
+		seg.material_override = white if k % 2 == 0 else red
+		seg.position = lh + Vector3(0, 2.5 + k * 5.0, 0)
 		add_child(seg)
-		if k == 0:
-			var sbd := StaticBody3D.new()
-			var csh := CollisionShape3D.new()
-			var cs := CylinderShape3D.new()
-			cs.radius = 4.0
-			cs.height = 50.0
-			csh.shape = cs
-			sbd.add_child(csh)
-			seg.add_child(sbd)
-			sbd.position.y = 20.0
+	var gal := MeshInstance3D.new()
+	var gc := CylinderMesh.new()
+	gc.top_radius = 2.4
+	gc.bottom_radius = 2.4
+	gc.height = 0.4
+	gal.mesh = gc
+	gal.material_override = _mat(Color(0.25, 0.25, 0.27))
+	gal.position = lh + Vector3(0, 20.2, 0)
+	add_child(gal)
 	var lamp := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 3.0
-	sm.height = 6.0
+	sm.radius = 1.1
+	sm.height = 2.2
 	lamp.mesh = sm
 	var lmat := _mat(Color(1.0, 0.85, 0.4))
 	lmat.emission_enabled = true
 	lmat.emission = Color(1.0, 0.8, 0.3)
 	lmat.emission_energy_multiplier = 2.0
 	lamp.material_override = lmat
-	lamp.position = lh + Vector3(0, 47.0, 0)
+	lamp.position = lh + Vector3(0, 21.6, 0)
 	add_child(lamp)
+	var roofc := MeshInstance3D.new()
+	var rc := CylinderMesh.new()
+	rc.top_radius = 0.1
+	rc.bottom_radius = 1.8
+	rc.height = 1.6
+	roofc.mesh = rc
+	roofc.material_override = red
+	roofc.position = lh + Vector3(0, 23.4, 0)
+	add_child(roofc)
+	_solid_box(self, lh + Vector3(0, 10.0, 0), Vector3(5.6, 20.0, 5.6))
+
+func _reference_lineup() -> void:
+	## a scale reference next to where you spawn: person, door, storey, stairs, car, container
+	var base := Vector3(146.0, ScaleRef.QUAY_HEIGHT, 6.0)
+	var grey := _mat(Color(0.7, 0.7, 0.72), 0.8)
+	var r := Node3D.new()
+	r.name = "ScaleReference"
+	add_child(r)
+	var items := [
+		["Person 1.8 m", Vector3(0.5, ScaleRef.HUMAN_HEIGHT, 0.5), 0.0],
+		["Door 1.0 x 2.1 m", Vector3(1.0, ScaleRef.DOOR.y, 0.15), 0.0],
+		["One storey 3.0 m", Vector3(1.0, ScaleRef.STOREY, 1.0), 0.0],
+		["Car 4.5 x 1.8 x 1.5 m", Vector3(ScaleRef.CAR.x, ScaleRef.CAR.y, ScaleRef.CAR.z), 0.0],
+		["20 ft container 6.06 x 2.59 x 2.44 m", Vector3(ScaleRef.CONTAINER_20.x, ScaleRef.CONTAINER_20.y, ScaleRef.CONTAINER_20.z), 0.0],
+	]
+	var x := 0.0
+	for it in items:
+		var sz: Vector3 = it[1]
+		_box(r, base + Vector3(x + sz.x * 0.5, sz.y * 0.5, 0), sz, grey, 0.0, true)
+		var lab := Label3D.new()
+		lab.text = it[0]
+		lab.font_size = 48
+		lab.pixel_size = 0.01
+		lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lab.position = base + Vector3(x + sz.x * 0.5, sz.y + 0.6, 0)
+		r.add_child(lab)
+		x += sz.x + 1.5
+	# five stair steps, 0.17 high x 0.28 deep
+	for k in 5:
+		_box(r, base + Vector3(x + 1.0, ScaleRef.STAIR_RISER * (k + 0.5), k * ScaleRef.STAIR_TREAD), Vector3(2.0, ScaleRef.STAIR_RISER * (k + 1), ScaleRef.STAIR_TREAD), grey, 0.0, true)
+	var lab2 := Label3D.new()
+	lab2.text = "Stairs: 0.17 high x 0.28 deep"
+	lab2.font_size = 48
+	lab2.pixel_size = 0.01
+	lab2.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab2.position = base + Vector3(x + 1.0, 2.2, 0.5)
+	r.add_child(lab2)
+
+func _lamps() -> void:
+	# street lamps along the roads, one about every 45 m
+	for pth in paths:
+		var pts: Array = pth.pts
+		var acc := 0.0
+		for i in range(1, pts.size()):
+			acc += (pts[i] as Vector2).distance_to(pts[i - 1]) * S
+			if acc > 45.0:
+				acc = 0.0
+				var a: Vector2 = pts[i]
+				var dirv: Vector2 = (pts[mini(i + 1, pts.size() - 1)] - pts[i - 1]).normalized()
+				var side: Vector2 = Vector2(-dirv.y, dirv.x) * (pth.w * 0.5 + 0.15) * S
+				var wp := Vector3(a.x * S + side.x, pth.prof[i], a.y * S + side.y)
+				if wp.y > 1.5:
+					_prop("street_lamp_01", wp, atan2(side.x, side.y))
 
 # ---------------------------------------------------------------- bridges, aqueduct
 func _bridges() -> void:
