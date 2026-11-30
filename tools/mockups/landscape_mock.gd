@@ -81,10 +81,10 @@ func f_top(x: float, z: float) -> float:
 	t = lerpf(t, terr, smooth(0.07, 0.25, s))
 	# a massive range of steep peaks and ridges behind the city (west and north): the natural edge of the world
 	var land: float = smooth(0.08, 0.3, s)
-	var wall: float = maxf(smooth(-78.0, -112.0, x), 0.85 * smooth(-58.0, -92.0, z))
+	var wall: float = maxf(smooth(-100.0, -134.0, x), 0.85 * smooth(-74.0, -98.0, z))
 	var crag: float = 1.0 + 0.16 * sin(x * 0.09 + z * 0.05) + 0.12 * sin(z * 0.13 - x * 0.07) + 0.08 * sin(x * 0.21 + z * 0.17)
 	var peaks := 0.0
-	for pk in [[-95.0, -10.0, 78.0, 30.0], [-100.0, -72.0, 62.0, 26.0], [-58.0, -94.0, 82.0, 26.0], [-18.0, -96.0, 55.0, 22.0], [-112.0, 50.0, 60.0, 26.0], [-135.0, -40.0, 92.0, 32.0], [28.0, -98.0, 40.0, 20.0], [-70.0, -40.0, 34.0, 18.0]]:
+	for pk in [[-118.0, -10.0, 80.0, 26.0], [-120.0, -78.0, 66.0, 22.0], [-70.0, -104.0, 84.0, 24.0], [-20.0, -108.0, 60.0, 20.0], [-128.0, 52.0, 62.0, 22.0], [-150.0, -40.0, 95.0, 28.0], [30.0, -112.0, 42.0, 18.0], [-96.0, -54.0, 40.0, 14.0]]:
 		peaks = maxf(peaks, gauss(x, z, pk[0], pk[1], pk[2], pk[3]))
 	t += (peaks + 45.0 * wall * crag) * land
 	var mouth: float = smooth(-12.0, 8.0, x) * (1.0 - smooth(12.0, 30.0, absf(z - 6.0)))   # the amphitheatre opens onto the harbour
@@ -94,7 +94,7 @@ func coast_h(x: float, z: float) -> float:
 	var s := coast_s(x, z)
 	var tp := f_top(x, z) + 0.8
 	var w: float = sqrt((x - BOWL.x) * (x - BOWL.x) + ((z - BOWL.y) / 0.9) * ((z - BOWL.y) / 0.9))
-	var u: float = smooth(14.0, 58.0, w)
+	var u: float = smooth(12.0, 44.0, w)
 	var t: float = u * TIERS
 	var fl: float = floorf(t)
 	var u2: float = minf((fl + smooth(0.5, 1.0, t - fl)) / TIERS, 1.0)
@@ -201,7 +201,7 @@ func _views() -> Array:
 		"e":
 			return [[Vector3(100, 28, 6), Vector3(-20, 28, 0)], [Vector3(70, 95, 85), Vector3(-25, 18, 0)], [Vector3(30, 22, 3), Vector3(-45, 30, -2)], [Vector3(-30, 240, 1), Vector3(-30, 0, 0)]]
 		"f":
-			return [[Vector3(170, 70, 120), Vector3(-45, 22, -5)], [Vector3(112, 14, 38), Vector3(40, 6, 2)], [Vector3(-10, 45, 175), Vector3(-45, 24, 0)], [Vector3(120, 130, -125), Vector3(-70, 25, 0)], [Vector3(-30, 300, 1), Vector3(-30, 0, 0)]]
+			return [[Vector3(170, 70, 120), Vector3(-45, 22, -5)], [Vector3(112, 14, 38), Vector3(40, 6, 2)], [Vector3(30, 36, 105), Vector3(-35, 20, 10)], [Vector3(-8, 38, 30), Vector3(-50, 22, -12)], [Vector3(-30, 300, 1), Vector3(-30, 0, 0)]]
 		_:
 			return [[Vector3(110, 50, 70), Vector3(-25, 6, 0)], [Vector3(30, 14, 50), Vector3(-30, 9, 0)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
 
@@ -403,7 +403,7 @@ func _world() -> void:
 	_aqueduct()
 	if concept == "f":
 		_paths_mesh()
-		_gorge_city()
+		_dense_city()
 		_bridges_f()
 		_harbour()
 	elif concept == "d" or concept == "e":
@@ -1019,3 +1019,200 @@ func _harbour() -> void:
 	lamp.position = Vector3(lh.x, gh + 17.0, lh.z)
 	lamp.scale = Vector3.ONE * 2.0
 	root.add_child(lamp)
+
+func _mm(mesh: Mesh, xf: Array, cols: Array, rough := 1.0) -> void:
+	if xf.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = xf.size()
+	for i in xf.size():
+		mm.set_instance_transform(i, xf[i])
+		mm.set_instance_color(i, cols[i])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = rough
+	mi.material_override = m
+	root.add_child(mi)
+
+func _xf(pos: Vector3, scl: Vector3, yaw: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(scl), pos)
+
+func _dense_city() -> void:
+	## A packed hillside city: tightly spaced buildings with narrow alleys, market lanes with stalls,
+	## and small groves with trees, flowers and fountains scattered through it.
+	seed(21)
+	var walls := [Color(0.64, 0.58, 0.46), Color(0.62, 0.5, 0.22), Color(0.6, 0.32, 0.26), Color(0.63, 0.62, 0.58), Color(0.52, 0.4, 0.3), Color(0.55, 0.42, 0.18), Color(0.5, 0.56, 0.52), Color(0.62, 0.46, 0.4)]
+	var roofs := [Color(0.5, 0.2, 0.12), Color(0.45, 0.18, 0.1), Color(0.18, 0.42, 0.38), Color(0.55, 0.36, 0.1), Color(0.5, 0.2, 0.12)]
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var sph := SphereMesh.new()
+	sph.radius = 0.5
+	sph.height = 1.0
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.5
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	var body_x := []; var body_c := []
+	var base_x := []; var base_c := []
+	var dome_x := []; var dome_c := []
+	var roof_x := []; var roof_c := []
+	var tow_x := []; var tow_c := []
+	var stall_x := []; var stall_c := []
+	var awn_x := []; var awn_c := []
+	# groves: scattered through the city
+	var groves: Array = []
+	var tries := 0
+	while groves.size() < 26 and tries < 2000:
+		tries += 1
+		var gp := Vector2(randf_range(-120.0, 60.0), randf_range(-70.0, 60.0))
+		var gh := height(gp.x, gp.y)
+		if gh < 5.0 or gh > 44.0 or carve(gp.x, gp.y) > 0.05 or _near_net(gp.x, gp.y, 4.0):
+			continue
+		var sl: float = maxf(absf(height(gp.x + 3, gp.y) - gh), absf(height(gp.x, gp.y + 3) - gh)) / 3.0
+		if sl > 0.5:
+			continue
+		var ok := true
+		for g in groves:
+			if gp.distance_to(g) < 26.0:
+				ok = false
+				break
+		if ok:
+			groves.append(gp)
+	# cells
+	var cell := 4.3
+	var count := 0
+	var stalls := 0
+	var ix := 0
+	var x := -150.0
+	while x < 70.0:
+		var iz := 0
+		var z := -96.0
+		while z < 80.0:
+			iz += 1
+			var cx := x + cell * 0.5
+			var cz := z + cell * 0.5
+			z += cell
+			var h := height(cx, cz)
+			if h < 4.5 or h > 64.0 or carve(cx, cz) > 0.05 or _near_net(cx, cz, 1.6):
+				continue
+			var sl: float = maxf(absf(height(cx + 3, cz) - h), absf(height(cx, cz + 3) - h)) / 3.0
+			if sl > 2.2:
+				continue
+			var in_grove := false
+			for g in groves:
+				if Vector2(cx, cz).distance_to(g) < 7.5:
+					in_grove = true
+					break
+			if in_grove:
+				continue
+			var lane_z: bool = (iz % 7 == 0)
+			var lane_x: bool = (ix % 9 == 0)
+			if lane_z or lane_x:
+				# a street cell; market lanes get stalls on the flatter stretches
+				if lane_z and sl < 0.45 and randf() < 0.75:
+					var sy: float = h
+					var side := 1.0 if (int(cx / cell) % 2 == 0) else -1.0
+					stall_x.append(_xf(Vector3(cx, sy + 0.9, cz + side * 1.1), Vector3(2.0, 1.8, 1.0), 0.0))
+					stall_c.append(Color(0.45, 0.3, 0.18))
+					var ac: Color = [Color(0.75, 0.2, 0.18), Color(0.18, 0.5, 0.55), Color(0.85, 0.65, 0.15), Color(0.8, 0.4, 0.5), Color(0.25, 0.5, 0.25)][randi() % 5]
+					awn_x.append(_xf(Vector3(cx, sy + 2.0, cz + side * 1.0), Vector3(2.5, 0.2, 1.7), 0.0))
+					awn_c.append(ac)
+					stalls += 1
+				continue
+			if randf() < 0.06:
+				continue
+			var w := randf_range(2.6, 3.4)
+			var d := randf_range(2.6, 3.4)
+			var up: float = clampf((60.0 - h) / 60.0, 0.1, 1.0)
+			var hgt := randf_range(3.0, 6.0) + randf() * 5.0 * up * up
+			var yaw := randf_range(-0.12, 0.12)
+			var by := h - 0.3
+			var wc: Color = walls[randi() % walls.size()]
+			base_x.append(_xf(Vector3(cx, by - 8.0, cz), Vector3(w * 1.05, 16.0, d * 1.05), yaw))
+			base_c.append(Color(0.5, 0.44, 0.35))
+			if randf() < 0.07:
+				var tr := randf_range(1.6, 2.0)
+				var th := randf_range(9.0, 15.0)
+				tow_x.append(_xf(Vector3(cx, by + th * 0.5, cz), Vector3(tr * 2.0, th, tr * 2.0), yaw))
+				tow_c.append(wc)
+				dome_x.append(_xf(Vector3(cx, by + th, cz), Vector3(tr * 2.2, tr * 1.5, tr * 2.2), yaw))
+				dome_c.append(roofs[randi() % roofs.size()])
+			else:
+				body_x.append(_xf(Vector3(cx, by + hgt * 0.5, cz), Vector3(w, hgt, d), yaw))
+				body_c.append(wc)
+				if randf() < 0.3:
+					dome_x.append(_xf(Vector3(cx, by + hgt, cz), Vector3(w * 0.95, w * 0.6, d * 0.95), yaw))
+					dome_c.append(roofs[randi() % roofs.size()])
+				else:
+					roof_x.append(_xf(Vector3(cx, by + hgt + 0.15, cz), Vector3(w + 0.4, 0.35, d + 0.4), yaw))
+					roof_c.append(roofs[randi() % roofs.size()])
+			count += 1
+		ix += 1
+		x += cell
+	_mm(box, base_x, base_c)
+	_mm(box, body_x, body_c)
+	_mm(sph, dome_x, dome_c, 0.8)
+	_mm(box, roof_x, roof_c)
+	_mm(cyl, tow_x, tow_c)
+	_mm(box, stall_x, stall_c)
+	_mm(box, awn_x, awn_c)
+	# grove contents
+	var tr_x := []; var tr_c := []
+	var cr_x := []; var cr_c := []
+	var fl_x := []; var fl_c := []
+	var greens := [Color(0.1, 0.27, 0.05), Color(0.16, 0.36, 0.08), Color(0.08, 0.3, 0.14), Color(0.2, 0.4, 0.1)]
+	var petals := [Color(0.85, 0.25, 0.3), Color(0.9, 0.7, 0.15), Color(0.85, 0.45, 0.6), Color(0.95, 0.9, 0.85), Color(0.5, 0.35, 0.75)]
+	var stone_m := _mat(Color(0.52, 0.5, 0.46))
+	for g in groves:
+		var gy := height(g.x, g.y)
+		# fountain
+		var basin := MeshInstance3D.new()
+		var bc := CylinderMesh.new()
+		bc.top_radius = 1.5; bc.bottom_radius = 1.7; bc.height = 0.7
+		basin.mesh = bc
+		basin.material_override = stone_m
+		basin.position = Vector3(g.x, gy + 0.35, g.y)
+		root.add_child(basin)
+		var wat := MeshInstance3D.new()
+		var wc2 := CylinderMesh.new()
+		wc2.top_radius = 1.3; wc2.bottom_radius = 1.3; wc2.height = 0.1
+		wat.mesh = wc2
+		wat.material_override = _water_mat()
+		wat.position = Vector3(g.x, gy + 0.68, g.y)
+		root.add_child(wat)
+		var ped := MeshInstance3D.new()
+		var pc := CylinderMesh.new()
+		pc.top_radius = 0.2; pc.bottom_radius = 0.3; pc.height = 1.6
+		ped.mesh = pc
+		ped.material_override = stone_m
+		ped.position = Vector3(g.x, gy + 1.2, g.y)
+		root.add_child(ped)
+		# trees ringed around, flowers between
+		var nt := 7 + randi() % 4
+		for k in nt:
+			var a := TAU * k / nt + randf() * 0.5
+			var r := randf_range(3.6, 6.2)
+			var tx: float = g.x + cos(a) * r
+			var tz: float = g.y + sin(a) * r
+			var ty := height(tx, tz)
+			var ts := randf_range(0.9, 1.5)
+			tr_x.append(_xf(Vector3(tx, ty + 1.2 * ts, tz), Vector3(0.5, 2.4 * ts, 0.5), 0.0))
+			tr_c.append(Color(0.22, 0.14, 0.08))
+			cr_x.append(_xf(Vector3(tx, ty + 3.4 * ts, tz), Vector3(3.6 * ts, 3.2 * ts, 3.6 * ts), 0.0))
+			cr_c.append(greens[randi() % greens.size()])
+		for k in 26:
+			var a2 := randf() * TAU
+			var r2 := randf_range(2.2, 6.8)
+			var fx: float = g.x + cos(a2) * r2
+			var fz: float = g.y + sin(a2) * r2
+			fl_x.append(_xf(Vector3(fx, height(fx, fz) + 0.25, fz), Vector3(0.55, 0.45, 0.55), 0.0))
+			fl_c.append(petals[randi() % petals.size()])
+	_mm(box, tr_x, tr_c)
+	_mm(sph, cr_x, cr_c)
+	_mm(sph, fl_x, fl_c)
+	print("dense houses ", count, " stalls ", stalls, " groves ", groves.size())
