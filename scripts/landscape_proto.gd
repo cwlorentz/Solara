@@ -283,6 +283,11 @@ func _ready() -> void:
 func _tune_player() -> void:
 	var main := get_parent()
 	if main and "player" in main and main.player:
+		# start on the harbour quay, a little above the paving so the player always lands on it
+		main.player.global_position = Vector3(140.0, 6.0, 24.0)
+		main.player.velocity = Vector3.ZERO
+		if "car" in main and main.car:
+			main.car.global_position = Vector3(160.0, 6.0, 44.0)
 		main.player.floor_max_angle = deg_to_rad(62.0)
 		main.player.floor_snap_length = 0.8
 	if main and "_cam" in main and main._cam:
@@ -479,7 +484,9 @@ func _terrain() -> void:
 	add_child(mi)
 	var sb := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
-	cs.shape = mesh.create_trimesh_shape()
+	var shp := mesh.create_trimesh_shape()
+	shp.backface_collision = true
+	cs.shape = shp
 	sb.add_child(cs)
 	mi.add_child(sb)
 
