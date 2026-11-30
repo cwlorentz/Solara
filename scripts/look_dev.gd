@@ -626,7 +626,7 @@ func _water() -> void:
 	_refl_vp.msaa_3d = Viewport.MSAA_DISABLED
 	add_child(_refl_vp)
 	_refl_cam = Camera3D.new()
-	_refl_cam.cull_mask = 1048575 & ~2   # everything except the water itself
+	_refl_cam.cull_mask = 1048575 & ~2 & ~4   # not the water itself, and not the held wand (layer 3)
 	_refl_vp.add_child(_refl_cam)
 	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
 	_water_mat.set_shader_parameter("height_tex", _noise_tex(0.012, 21, false))
