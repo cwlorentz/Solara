@@ -670,11 +670,17 @@ def window_planters(every=2):
             off = WALL / 2 + 0.35
             c = (uc, r["plane"] + o * off) if r["axis"] == "x" else (r["plane"] + o * off, uc)
             rot = 0.0 if r["axis"] == "x" else math.pi / 2
-            for k, part in enumerate(("a", "c", "b")):
-                du = (-0.55, 0.55, 0.0)[k]
-                cc_ = (c[0] + du, c[1]) if r["axis"] == "x" else (c[0], c[1] + du)
-                prop("shrub_02--" + part, (cc_[0], cc_[1], 0.0), SHRUB_H * (1.0 - 0.12 * k), rot)
-            prop("fern_02", (c[0], c[1], 0.0), 0.16, rot)
+            # a thick green hedge of real plants: two staggered rows of large-leaf plants
+            mix = ("anthurium_botany_01--a", "calathea_orbifolia_01--a", "anthurium_botany_01--b", "calathea_orbifolia_01--c",
+                   "anthurium_botany_01--c", "calathea_orbifolia_01--e", "fern_02", "calathea_orbifolia_01--b")
+            for k in range(8):
+                du = -0.85 + (k % 4) * 0.57
+                dn = 0.0 if k < 4 else 0.3
+                if r["axis"] == "x":
+                    pp = (c[0] + du, c[1] + o * (dn - 0.1))
+                else:
+                    pp = (c[0] + o * (dn - 0.1), c[1] + du)
+                prop(mix[(k + n) % len(mix)], (pp[0], pp[1], 0.0), 0.7 + 0.1 * ((k * 7) % 3), None)
             continue
         off = WALL / 2 + 0.2
         zb = r["z0"] - 0.4
@@ -1233,8 +1239,8 @@ def build_layered(rng_seed=3):
     D.cyl((px, py, 2 * H + 0.2), 0.6, 0.4, "wood", 16)
 
     # --- balconies (each with a door in its wall and railing all round) ----------------------
-    balcony(-4.0, 2.0, H, "n", 2.6, 1.5)             # F1 north of cell (0,1)
-    balcony(-1.45, 2.0 - 0.0, H, "n", 1.4, 1.5)      # F1 north of the stair-well corridor
+    # one continuous balcony serving both doors (cell (0,1) and the stair-well corridor)
+    balcony(-3.025, 2.0, H, "n", 4.55, 1.5)
     # --- skywalk sockets -----------------------------------------------------------------------
     # Optional skywalk snap points: invisible markers only, nothing built on the walls.
     # Each sits on the outer wall face at floor level and points outward.
