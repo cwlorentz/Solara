@@ -8,6 +8,7 @@ const GORGE_ORIGIN := Vector3(0, 400, 0)
 const WATER_Y := -0.8
 
 var cam: Camera3D
+var fly_mode := true   # free-fly camera; gameplay scenes turn this off
 var _nz := FastNoiseLite.new()
 var _nz3 := FastNoiseLite.new()
 var _env: Environment
@@ -36,6 +37,7 @@ func _ready() -> void:
 
 func _setup_world() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
+	_sky_mat = sky_mat
 	sky_mat.sky_top_color = Color(0.25, 0.55, 0.95)
 	sky_mat.sky_horizon_color = Color(0.72, 0.88, 0.95)
 	sky_mat.sky_curve = 0.18
@@ -112,6 +114,20 @@ func _set_env(kind: String) -> void:
 		_sun.light_energy = 0.75
 		_sun.rotation_degrees = Vector3(-40, 15, 0)
 		_motes.emission_box_extents = Vector3(10, 6, 10)
+	elif kind == "dusk":
+		_env.ambient_light_color = Color(0.55, 0.5, 0.62)
+		_env.ambient_light_energy = 0.4
+		_env.fog_light_color = Color(0.85, 0.62, 0.5)
+		_env.fog_density = 0.0022
+		_env.fog_sun_scatter = 0.4
+		_env.adjustment_saturation = 1.0
+		_sun.light_color = Color(1.0, 0.6, 0.32)
+		_sun.light_energy = 0.9
+		_sun.rotation_degrees = Vector3(-9, 200, 0)
+		_motes.emission_box_extents = Vector3(30, 12, 30)
+		_sky_mat.sky_top_color = Color(0.3, 0.32, 0.6)
+		_sky_mat.sky_horizon_color = Color(0.98, 0.7, 0.5)
+		_sky_mat.ground_horizon_color = Color(0.98, 0.7, 0.5)
 	else:
 		_env.ambient_light_color = Color(0.82, 0.9, 1.0)
 		_env.ambient_light_energy = 0.42
@@ -122,6 +138,9 @@ func _set_env(kind: String) -> void:
 		_sun.light_color = Color(1.0, 0.95, 0.82)
 		_sun.light_energy = 0.7
 		_sun.rotation_degrees = Vector3(-38, 40, 0)
+		_sky_mat.sky_top_color = Color(0.25, 0.55, 0.95)
+		_sky_mat.sky_horizon_color = Color(0.72, 0.88, 0.95)
+		_sky_mat.ground_horizon_color = Color(0.72, 0.88, 0.95)
 		_motes.emission_box_extents = Vector3(30, 12, 30)
 
 # ------------------------------------------------------------------ materials
@@ -504,17 +523,102 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
 
 var _water_mat: ShaderMaterial
+var _water_mi: MeshInstance3D
+var _sky_mat: ProceduralSkyMaterial
+var _refl_vp: SubViewport
+var _refl_cam: Camera3D
+
+## a seamless noise picture, turned into a smooth normal map (or kept as a height picture)
+func _noise_tex(freq: float, seed_v: int, as_normal: bool, bump: float = 6.0) -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = seed_v
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n.fractal_octaves = 4
+	n.frequency = freq
+	var img := n.get_seamless_image(512, 512, false, true)
+	img.convert(Image.FORMAT_RGBA8)
+	if as_normal:
+		img.bump_map_to_normal_map(bump)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 func _water() -> void:
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = load("res://shaders/painterly_water.gdshader") as Shader
 	_water_mat.set_shader_parameter("gl_compat", 1.0 if RenderingServer.get_rendering_device() == null else 0.0)
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(3000, 3000)
-	pm.subdivide_width = 8
-	pm.subdivide_depth = 8
-	var mi := _add_mesh(pm, _water_mat, Vector3(0, WATER_Y, 0))
+	_water_mat.set_shader_parameter("normal_a", _noise_tex(0.012, 21, true, 7.0))
+	_water_mat.set_shader_parameter("normal_b", _noise_tex(0.03, 22, true, 5.0))
+	_water_mat.set_shader_parameter("foam_tex", _noise_tex(0.02, 23, false))
+	# a mirror camera renders the scenery upside down for the reflection
+	_refl_vp = SubViewport.new()
+	_refl_vp.size = Vector2i(960, 540)
+	_refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_refl_vp.world_3d = get_viewport().world_3d
+	_refl_vp.msaa_3d = Viewport.MSAA_DISABLED
+	add_child(_refl_vp)
+	_refl_cam = Camera3D.new()
+	_refl_cam.cull_mask = 1048575 & ~2   # everything except the water itself
+	_refl_vp.add_child(_refl_cam)
+	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
+	_water_mat.set_shader_parameter("height_tex", _noise_tex(0.012, 21, false))
+	_water_mi = _add_mesh(_polar_mesh(), _water_mat, Vector3(0, WATER_Y, 0))
+	var mi := _water_mi
+	mi.layers = 2
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## a disc of water that is dense near the middle (where the camera is) and coarse far away
+func _polar_mesh() -> ArrayMesh:
+	var rings := 64
+	var segs := 160
+	var radii := PackedFloat32Array()
+	var r := 0.0
+	radii.append(0.0)
+	var step := 0.35
+	for i in rings:
+		r += step
+		step *= 1.12
+		radii.append(r)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for i in radii.size():
+		for j in segs:
+			var a := TAU * float(j) / segs
+			verts.append(Vector3(cos(a) * radii[i], 0.0, sin(a) * radii[i]))
+			norms.append(Vector3.UP)
+	for i in radii.size() - 1:
+		for j in segs:
+			var j2 := (j + 1) % segs
+			var a0 := i * segs + j
+			var b0 := i * segs + j2
+			var c0 := (i + 1) * segs + j
+			var d0 := (i + 1) * segs + j2
+			idx.append_array([a0, c0, b0, c0, d0, b0])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.custom_aabb = AABB(Vector3(-4000, -20, -4000), Vector3(8000, 40, 8000))
+	return mesh
+
+func _update_reflection() -> void:
+	if _refl_cam == null or cam == null:
+		return
+	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.5).round())
+	if vs.x > 16 and vs != _refl_vp.size:
+		_refl_vp.size = vs
+	var cp := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	_refl_cam.fov = cam.fov
+	_refl_cam.near = cam.near
+	_refl_cam.far = cam.far
+	_refl_cam.global_position = Vector3(cp.x, 2.0 * WATER_Y - cp.y, cp.z)
+	var f2 := Vector3(fwd.x, -fwd.y, fwd.z)
+	_refl_cam.look_at(_refl_cam.global_position + f2, Vector3.UP)
 
 # ------------------------------------------------------------------ vista
 func _pine(pos: Vector3, h: float, rng: RandomNumberGenerator) -> void:
@@ -779,6 +883,7 @@ func _setup_views() -> void:
 		"vista_a": [Vector3(0, vgh + 21.0, 82.0), Vector3(20, vgh + 11.0, -40.0), "vista"],
 		"vista_b": [Vector3(-12, _gh(-12.0, 20.0) + 2.4, 20.0), Vector3(40, 5.0, -50.0), "vista"],
 		"lake_shore": [Vector3(88, _gh(88.0, -22.0) + 1.5, -22.0), Vector3(48, WATER_Y + 1.0, -72), "vista"],
+		"lake_dusk": [Vector3(88, _gh(88.0, -22.0) + 1.5, -22.0), Vector3(40, WATER_Y + 4.0, -80), "dusk"],
 		"lake_low": [Vector3(30, _gh(30.0, -38.0) + 1.0, -38.0), Vector3(70, WATER_Y + 0.5, -78), "vista"],
 		"lake_high": [Vector3(30, _gh(30.0, -20.0) + 24.0, -10.0), Vector3(60, WATER_Y, -70), "vista"],
 		"meadow": [Vector3(10, _gh(10.0, 70.0) + 1.6, 70.0), Vector3(30, _gh(10.0, 70.0) + 2.5, -10.0), "vista"],
@@ -809,7 +914,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	if _water_mat and _sun:
-		_water_mat.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
+		_update_reflection()
+		if _water_mi and cam:
+			_water_mi.global_position = Vector3(cam.global_position.x, WATER_Y, cam.global_position.z)
+	if not fly_mode:
+		return
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0
 	if Input.is_key_pressed(KEY_S): v.z += 1.0
