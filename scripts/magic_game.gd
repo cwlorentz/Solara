@@ -256,6 +256,9 @@ func _select(i: int) -> void:
 	_staff_light.light_color = col
 	_desc_txt.text = "%s: %s" % [SPELLS[i]["name"], SPELLS[i]["desc"]]
 
+func _grass_focus() -> Vector3:
+	return ppos
+
 # ------------------------------------------------------------------ frame
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
