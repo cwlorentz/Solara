@@ -9,7 +9,7 @@ extends StaticBody3D
 #   - Pick it, then change Style, Size, colors, Window Bands and Sign in the Inspector.
 #   - Copy one with Ctrl+D to make more.
 # It has collision, so you can't walk or drive through it.
-# For building from separate pieces instead, see BuildingPiece and scenes/kit/.
+# For building from separate pieces instead, see BuildingPiece.
 
 enum Style { BOX, STEPPED, TOWER, SHOP, ROUND }
 enum WallLook { METAL_PANEL, RIBBED_METAL, SLATTED_METAL, MOSSY_PLASTER }

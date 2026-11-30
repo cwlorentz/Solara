@@ -10,8 +10,6 @@ so they can be used freely, including in commercial games, with no credit needed
 | corrugated_iron_03 | ribbed metal walls |
 | painted_metal_shutter | slatted metal walls |
 | worn_mossy_plasterwall | moss growing up walls |
-| asphalt_04 | roads |
-| patterned_paving | plazas and sidewalks |
 | leafy_grass | ground cover, leaf detail |
 | bark_brown_01 | tree trunks |
 

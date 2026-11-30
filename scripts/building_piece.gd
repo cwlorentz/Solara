@@ -4,8 +4,7 @@ extends StaticBody3D
 # One snap-together piece of a building or of the city around it. Stack and place pieces to build your own.
 #
 # How to use:
-#   - In the FileSystem panel open scenes/kit/ and drag a piece into your scene.
-#   - Or Add Node -> search "BuildingPiece" and pick a Kind in the Inspector.
+#   - Add Node -> search "BuildingPiece" and pick a Kind in the Inspector.
 #   - Pieces snap to a grid when you move them (set Snap in the Inspector),
 #     and turn in 90 degree steps.
 #   - A piece's origin is the centre of its base, so to stack one on another,
