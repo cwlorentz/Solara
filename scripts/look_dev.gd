@@ -503,39 +503,18 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
 
+var _water_mat: ShaderMaterial
+
 func _water() -> void:
-	var sh := Shader.new()
-	sh.code = """
-shader_type spatial;
-render_mode specular_disabled, depth_draw_always;
-varying vec3 wpos;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
-}
-void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
-	float t = TIME * 0.06;
-	float n = vnoise(wpos.xz * 0.35 + vec2(t, -t)) * 0.6 + vnoise(wpos.xz * 1.1 - vec2(t * 2.0, 0.0)) * 0.4;
-	float fres = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.0);
-	vec3 deep = vec3(0.1, 0.45, 0.8);
-	vec3 shallow = vec3(0.35, 0.75, 0.9);
-	vec3 sky = vec3(0.75, 0.88, 1.0);
-	vec3 col = mix(deep, shallow, n * 0.7);
-	col = mix(col, sky, fres * 0.8);
-	// painted highlight streaks
-	col += vec3(0.5) * step(0.8, vnoise(vec2(wpos.x * 0.6, wpos.z * 3.0) + t * 4.0)) * 0.35;
-	ALBEDO = col;
-	ALPHA = 0.93;
-	ROUGHNESS = 0.2;
-}
-"""
-	var m := ShaderMaterial.new()
-	m.shader = sh
+	_water_mat = ShaderMaterial.new()
+	_water_mat.shader = load("res://shaders/painterly_water.gdshader") as Shader
+	_water_mat.set_shader_parameter("gl_compat", 1.0 if RenderingServer.get_rendering_device() == null else 0.0)
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(3000, 3000)
-	_add_mesh(pm, m, Vector3(0, WATER_Y, 0))
+	pm.subdivide_width = 8
+	pm.subdivide_depth = 8
+	var mi := _add_mesh(pm, _water_mat, Vector3(0, WATER_Y, 0))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # ------------------------------------------------------------------ vista
 func _pine(pos: Vector3, h: float, rng: RandomNumberGenerator) -> void:
@@ -799,6 +778,9 @@ func _setup_views() -> void:
 		"ledge_b": [O + Vector3(0.6, 2.6, 5.0), O + Vector3(2.6, 1.0, -3.0), "gorge"],
 		"vista_a": [Vector3(0, vgh + 21.0, 82.0), Vector3(20, vgh + 11.0, -40.0), "vista"],
 		"vista_b": [Vector3(-12, _gh(-12.0, 20.0) + 2.4, 20.0), Vector3(40, 5.0, -50.0), "vista"],
+		"lake_shore": [Vector3(88, _gh(88.0, -22.0) + 1.5, -22.0), Vector3(48, WATER_Y + 1.0, -72), "vista"],
+		"lake_low": [Vector3(30, _gh(30.0, -38.0) + 1.0, -38.0), Vector3(70, WATER_Y + 0.5, -78), "vista"],
+		"lake_high": [Vector3(30, _gh(30.0, -20.0) + 24.0, -10.0), Vector3(60, WATER_Y, -70), "vista"],
 		"meadow": [Vector3(10, _gh(10.0, 70.0) + 1.6, 70.0), Vector3(30, _gh(10.0, 70.0) + 2.5, -10.0), "vista"],
 	}
 
@@ -826,6 +808,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		cam.rotation = Vector3(_pitch, _yaw, 0.0)
 
 func _process(dt: float) -> void:
+	if _water_mat and _sun:
+		_water_mat.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0
 	if Input.is_key_pressed(KEY_S): v.z += 1.0
