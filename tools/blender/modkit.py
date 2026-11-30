@@ -58,6 +58,12 @@ def make_materials():
     material("white", (0.85, 0.85, 0.82))
     material("water", (0.2, 0.55, 0.7), 0.05)
     material("barrel", (0.42, 0.3, 0.2), 0.8)
+    material("plaster", (0.95, 0.92, 0.86))
+    material("ceiling", (0.97, 0.96, 0.93))
+    material("floor_wood", (0.6, 0.45, 0.3))
+    material("paint_teal", (0.4, 0.7, 0.7), 0.6)
+    material("paint_coral", (0.9, 0.5, 0.42), 0.6)
+    material("paint_butter", (0.95, 0.82, 0.45), 0.6)
     material("lily", (0.25, 0.55, 0.2), 0.5, double=True)
     material("petal", (0.95, 0.6, 0.75), 0.6, double=True)
     material("pollen", (0.95, 0.8, 0.2), 0.6)
@@ -83,10 +89,30 @@ class Builder:
                     f.material_index = mi
                     seen.add(f)
 
-    def box(self, c, s, mat, rz=0.0, rx=0.0):
+    def box(self, c, s, mat, rz=0.0, rx=0.0, faces=None):
+        """A box. faces={"top": mat, "bottom": mat, "+x": mat, "-x": mat, "+y": mat, "-y": mat} paints single faces
+        (only for boxes that are not rotated)."""
         m = Matrix.Translation(Vector(c)) @ Matrix.Rotation(rz, 4, "Z") @ Matrix.Rotation(rx, 4, "X") @ Matrix.Diagonal(Vector((s[0], s[1], s[2], 1.0)))
         r = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
         self._tag(r["verts"], mat)
+        if faces:
+            seen = set()
+            for v in r["verts"]:
+                for f in v.link_faces:
+                    if f in seen:
+                        continue
+                    seen.add(f)
+                    f.normal_update()
+                    n = f.normal
+                    key = None
+                    if n.z > 0.9: key = "top"
+                    elif n.z < -0.9: key = "bottom"
+                    elif n.x > 0.9: key = "+x"
+                    elif n.x < -0.9: key = "-x"
+                    elif n.y > 0.9: key = "+y"
+                    elif n.y < -0.9: key = "-y"
+                    if key in faces and faces[key]:
+                        f.material_index = self._mi(faces[key])
 
     def cyl(self, c, r, h, mat, segs=12, r2=None, axis="z"):
         rot = {"z": Matrix.Identity(4), "x": Matrix.Rotation(math.pi / 2, 4, "Y"), "y": Matrix.Rotation(math.pi / 2, 4, "X")}[axis]
@@ -187,10 +213,14 @@ def wall(px, py, axis, z0, height, holes, out, exterior=True, door_leaf=True):
         if u1 - u0 < 0.01 or v1 - v0 < 0.01:
             return
         uc, vc = (u0 + u1) / 2, (v0 + v1) / 2
-        if axis == "x":
-            S.box((px + uc, py, z0 + vc), (u1 - u0, WALL, v1 - v0), "concrete")
+        if exterior:
+            inner = {("+y" if axis == "x" else "+x") if out < 0 else ("-y" if axis == "x" else "-x"): "plaster"}
         else:
-            S.box((px, py + uc, z0 + vc), (WALL, u1 - u0, v1 - v0), "concrete")
+            inner = {"+y": "plaster", "-y": "plaster"} if axis == "x" else {"+x": "plaster", "-x": "plaster"}
+        if axis == "x":
+            S.box((px + uc, py, z0 + vc), (u1 - u0, WALL, v1 - v0), "concrete", faces=inner)
+        else:
+            S.box((px, py + uc, z0 + vc), (WALL, u1 - u0, v1 - v0), "concrete", faces=inner)
     cur = -CELL / 2
     for h in holes:
         put(cur, h["u0"], 0, height)
@@ -199,7 +229,13 @@ def wall(px, py, axis, z0, height, holes, out, exterior=True, door_leaf=True):
         cur = h["u1"]
     put(cur, CELL / 2, 0, height)
     for h in holes:
+        h["paint"] = RNG.choice(PAINTS)
+        h["shutter"] = bool(exterior and h["kind"] == "win" and h["v0"] > 0.5 and RNG.random() < 0.4)
         trim(px, py, axis, z0, h, out, exterior, door_leaf)
+        if exterior and h["shutter"]:
+            base = px if axis == "x" else py
+            WIN_RECTS.append(dict(axis=axis, plane=(py if axis == "x" else px), u0=base + h["u0"] - (h["u1"] - h["u0"]) / 2 - 0.1,
+                                  u1=base + h["u1"] + (h["u1"] - h["u0"]) / 2 + 0.1, z0=z0 + h["v0"], z1=z0 + h["v1"], kind="shutter", out=out))
         if exterior:
             base = px if axis == "x" else py
             WIN_RECTS.append(dict(axis=axis, plane=(py if axis == "x" else px), u0=base + h["u0"], u1=base + h["u1"],
@@ -210,42 +246,78 @@ def pos_on(px, py, axis, u, z, off=0.0, out=1):
         return (px + u, py + out * off, z)
     return (px + out * off, py + u, z)
 
+PAINTS = ["paint_teal", "paint_coral", "paint_butter"]
+
 def trim(px, py, axis, z0, h, out, exterior, door_leaf):
+    """Surround, frame, glazing, sill, shutters and door leaf for one opening."""
     u0, u1, v0, v1, kind = h["u0"], h["u1"], h["v0"], h["v1"], h["kind"]
     w, ht = u1 - u0, v1 - v0
     uc = (u0 + u1) / 2
     t = 0.08
     d = WALL + 0.1
-    def b(u, v, su, sv):
-        c = pos_on(px, py, axis, u, z0 + v, 0, out)
-        s = (su, d, sv) if axis == "x" else (d, su, sv)
-        S.box(c, s, "concrete_dark" if kind != "sky" else "metal")
-    b(uc, v1 + t / 2, w + 2 * t, t)                       # lintel
-    b(u0 - t / 2, (v0 + v1) / 2, t, ht)                   # jambs
+    paint = h.get("paint", "paint_teal")
+    def b(u, v, su, sv, mat=None, depth=None, off=0.0, builder=None):
+        dd = d if depth is None else depth
+        c = pos_on(px, py, axis, u, z0 + v, off, out)
+        sz = (su, dd, sv) if axis == "x" else (dd, su, sv)
+        (builder or S).box(c, sz, mat or ("concrete_dark" if kind != "sky" else "metal"))
+    # concrete surround (kept chunky so openings read as cut into thick concrete)
+    b(uc, v1 + t / 2, w + 2 * t, t)
+    b(u0 - t / 2, (v0 + v1) / 2, t, ht)
     b(u1 + t / 2, (v0 + v1) / 2, t, ht)
     if v0 > 0.05:
-        b(uc, v0 - t / 2, w + 2 * t, t)                   # sill
+        b(uc, v0 - t / 2, w + 2 * t, t)
     if kind == "win":
-        c = pos_on(px, py, axis, uc, z0 + (v0 + v1) / 2, 0, out)
-        s = (w, 0.04, ht) if axis == "x" else (0.04, w, ht)
-        S.box(c, s, "glass")
-        # mullion
-        c2 = pos_on(px, py, axis, uc, z0 + (v0 + v1) / 2, 0.0, out)
-        S.box(c2, (0.05, d - 0.06, ht) if axis == "x" else (d - 0.06, 0.05, ht), "metal")
-        if exterior:
-            # window box with plants under some windows
-            pass
+        f = 0.045
+        # slim metal frame, centre mullion, transom, glass
+        b(uc, v0 + f / 2, w, f, "metal", 0.07)
+        b(uc, v1 - f / 2, w, f, "metal", 0.07)
+        b(u0 + f / 2, (v0 + v1) / 2, f, ht, "metal", 0.07)
+        b(u1 - f / 2, (v0 + v1) / 2, f, ht, "metal", 0.07)
+        b(uc, (v0 + v1) / 2, 0.04, ht, "metal", 0.06)
+        b(uc, v0 + ht * 0.7, w, 0.035, "metal", 0.06)
+        b(uc, (v0 + v1) / 2, w, ht, "glass", 0.03)
+        # opening sash: a casement held ajar on one side (handle on the frame)
+        b(uc + w * 0.25, v0 + ht * 0.35, 0.03, 0.12, "metal", 0.12, off=-out * 0.0, builder=D)
+        if exterior and v0 > 0.4:
+            # projecting sill with a drip edge
+            b(uc, v0 - t - 0.025, w + 0.24, 0.05, "concrete", 0.2, off=0.06)
+            if h.get("shutter"):
+                for sgn in (-1, 1):
+                    ucs = (u0 - 0.06 - w / 4) if sgn < 0 else (u1 + 0.06 + w / 4)
+                    c = pos_on(px, py, axis, ucs, z0 + (v0 + v1) / 2, WALL / 2 + 0.04, out)
+                    lw = w / 2 - 0.02
+                    sz = (lw, 0.035, ht) if axis == "x" else (0.035, lw, ht)
+                    D.box(c, sz, h["paint"])
+                    n = int(ht / 0.16)
+                    for k in range(n):
+                        zc = z0 + v0 + 0.1 + k * (ht - 0.2) / max(1, n - 1)
+                        cc2 = pos_on(px, py, axis, ucs, zc, WALL / 2 + 0.075, out)
+                        if axis == "x":
+                            D.box(cc2, (lw - 0.08, 0.05, 0.035), h["paint"], rx=math.radians(-35 * out))
+                        else:
+                            D.box(cc2, (lw - 0.08, 0.05, 0.035), h["paint"], rz=math.pi / 2, rx=math.radians(-35 * out))
     if kind in ("door", "bdoor", "sky") and door_leaf:
-        # an open door leaf swung back into the room
+        # a panelled leaf swung open into the room, with a handle
         hinge = u0 + 0.05
         leaf_w = w - 0.1
         inward = -out
+        lmat = paint if (exterior and kind == "door") else ("wood" if kind == "door" else "glass")
+        pm = "wood" if kind == "door" else "glass"
         if axis == "x":
-            c = (px + hinge + 0.03, py + inward * (leaf_w / 2 + 0.1), z0 + ht / 2)
-            D.box(c, (0.05, leaf_w, ht - 0.05), "wood" if kind == "door" else "glass", rz=0)
+            lc = (px + hinge + 0.03, py + inward * (leaf_w / 2 + 0.1))
+            D.box((lc[0], lc[1], z0 + ht / 2), (0.05, leaf_w, ht - 0.05), lmat)
+            if kind == "door":
+                for zc in (0.3, 0.72):
+                    D.box((lc[0], lc[1], z0 + ht * zc + 0.05), (0.07, leaf_w - 0.3, ht * 0.32), pm)
+            D.cyl((lc[0] + 0.04, py + inward * (0.1 + leaf_w - 0.12), z0 + 1.05), 0.02, 0.1, "metal", 8, axis="x")
         else:
-            c = (px + inward * (leaf_w / 2 + 0.1), py + hinge + 0.03, z0 + ht / 2)
-            D.box(c, (leaf_w, 0.05, ht - 0.05), "wood" if kind == "door" else "glass", rz=0)
+            lc = (px + inward * (leaf_w / 2 + 0.1), py + hinge + 0.03)
+            D.box((lc[0], lc[1], z0 + ht / 2), (leaf_w, 0.05, ht - 0.05), lmat)
+            if kind == "door":
+                for zc in (0.3, 0.72):
+                    D.box((lc[0], lc[1], z0 + ht * zc + 0.05), (leaf_w - 0.3, 0.07, ht * 0.32), pm)
+            D.cyl((px + inward * (0.1 + leaf_w - 0.12), lc[1] + 0.04, z0 + 1.05), 0.02, 0.1, "metal", 8, axis="y")
 
 def win(u, w=1.3, v0=0.9, v1=2.3, kind="win"):
     return dict(u0=u - w / 2, u1=u + w / 2, v0=v0, v1=v1, kind=kind)
@@ -262,14 +334,15 @@ def skydoor(u=0.0):
 # --------------------------------------------------------------------------
 # Floors, stairs
 # --------------------------------------------------------------------------
-def slab(cx, cy, z_top, holes=(), over=(0.0, 0.0, 0.0, 0.0), mat="concrete"):
+def slab(cx, cy, z_top, holes=(), over=(0.0, 0.0, 0.0, 0.0), mat="concrete", top=None, bottom=None):
     """A 4x4 floor slab whose top is at z_top. holes = list of (x0,x1,y0,y1) in cell-local
     coordinates to leave open (stair wells). Built from boxes around the holes."""
+    FACES = {"top": top, "bottom": bottom}
     ow, oe, osth, onth = over
     x0, x1 = -CELL / 2 - ow, CELL / 2 + oe
     y0, y1 = -CELL / 2 - osth, CELL / 2 + onth
     if not holes:
-        S.box((cx, cy, z_top - SLAB / 2), (x1 - x0, y1 - y0, SLAB), mat)
+        S.box((cx, cy, z_top - SLAB / 2), (x1 - x0, y1 - y0, SLAB), mat, faces=FACES)
         return
     # sweep in y strips
     ys = sorted(set([y0, y1] + [h[2] for h in holes] + [h[3] for h in holes]))
@@ -282,10 +355,10 @@ def slab(cx, cy, z_top, holes=(), over=(0.0, 0.0, 0.0, 0.0), mat="concrete"):
         cur = x0
         for a, b in spans:
             if a > cur:
-                S.box((cx + (cur + a) / 2, cy + ym, z_top - SLAB / 2), (a - cur, yb - ya, SLAB), mat)
+                S.box((cx + (cur + a) / 2, cy + ym, z_top - SLAB / 2), (a - cur, yb - ya, SLAB), mat, faces=FACES)
             cur = max(cur, b)
         if cur < x1:
-            S.box((cx + (cur + x1) / 2, cy + ym, z_top - SLAB / 2), (x1 - cur, yb - ya, SLAB), mat)
+            S.box((cx + (cur + x1) / 2, cy + ym, z_top - SLAB / 2), (x1 - cur, yb - ya, SLAB), mat, faces=FACES)
 
 # Stair well geometry in cell-local metres. Flight 1 climbs north from y=-2, a landing at the
 # north end, and flight 2 returns south to y=-2, where you step into the room to the south.
@@ -545,16 +618,17 @@ def gutter(x0, y0, x1, y1, z):
         t = (i + 0.5) / n
         kit("modular_metal_gutter", "modular_metal_gutter", (x0 + d.x * t, y0 + d.y * t, z), ang, False, (L / n / 1.51, 1, 1))
 
-def downspout(x, y, z_top, z_bottom, nx, ny):
-    """Real downspout: gutter outlet, straight pipe sections and an elbow that throws the water out
-    toward a barrel or pool (Poly Haven gutter kit)."""
-    off = 0.14
-    cx, cy = x + nx * off, y + ny * off
-    ang = math.atan2(ny, nx)
-    L = (z_top - 0.2) - (z_bottom + 0.35)
-    kit("modular_metal_gutter", "modular_metal_gutter_outlet", (cx, cy, z_top - 0.1), ang, False)
-    kit("modular_metal_gutter", "modular_metal_gutter_section", (cx, cy, z_bottom + 0.35 + L / 2), ang, False, (1, L / 1.0, 1))
-    kit("modular_metal_gutter", "modular_metal_gutter_bend", (cx + nx * 0.1, cy + ny * 0.1, z_bottom + 0.17), ang - math.pi, True)
+def downspout(x, y, z_gutter, z_bottom, nx, ny):
+    """Real downspout (Poly Haven gutter kit) hanging from the gutter at (x, y): the outlet sits on the
+    gutter's channel centre, straight sections run down to an elbow that discharges outward (nx, ny).
+    Parts are placed by their own origins so every joint meets exactly. (x, y) is the pipe axis."""
+    G = "modular_metal_gutter"
+    ang = math.atan2(-nx, ny)                    # discharge direction (native +z) -> (nx, ny)
+    kit(G, G + "_outlet_ORIGIN", (x, y, z_gutter), ang, False)
+    top = z_gutter - 0.27 + 0.02                 # underside of the outlet
+    L = top - z_bottom
+    kit(G, G + "_section_ORIGIN", (x, y, z_bottom), ang, False, (1, L / 1.0, 1))
+    kit(G, G + "_bend_ORIGIN", (x, y, z_bottom), ang, False)
 
 def kit(model, part, pos, rotz=0.0, flip=False, scale_g=(1.0, 1.0, 1.0)):
     """Place one real modelled part from a Poly Haven kit. pos is the part's centre; scale_g is the
@@ -579,8 +653,8 @@ def prop(kind, pos, height, rot=None):
     PROPS.append((kind, pos, height, rot))
 
 def window_planters(every=2):
-    """Planter boxes hanging outside some windows: a real wooden box (Poly Haven) on two brackets,
-    with ferns and trailing flowers."""
+    """Small planter boxes hanging under upper-floor windows (a real wooden box from Poly Haven on
+    two brackets, with a fern and trailing flowers). Ground-floor windows get a shrub along the wall."""
     n = 0
     for r in WIN_RECTS:
         if r["kind"] != "win" or r["z0"] < 0.5:
@@ -592,19 +666,41 @@ def window_planters(every=2):
         uc = (r["u0"] + r["u1"]) / 2
         w = r["u1"] - r["u0"]
         o = r["out"]
-        off = WALL / 2 + 0.3
-        zb = r["z0"] - 0.55
-        if r["axis"] == "x":
-            c = (uc, r["plane"] + o * off); rot = 0.0
-            for sgn in (-1, 1):
-                D.box((uc + sgn * (w / 2 - 0.12), r["plane"] + o * (WALL / 2 + 0.15), zb - 0.02), (0.04, 0.3, 0.04), "metal")
-        else:
-            c = (r["plane"] + o * off, uc); rot = math.pi / 2
-            for sgn in (-1, 1):
-                D.box((r["plane"] + o * (WALL / 2 + 0.15), uc + sgn * (w / 2 - 0.12), zb - 0.02), (0.3, 0.04, 0.04), "metal")
-        prop("planter_box_01", (c[0], c[1], zb), 0.42 * (w / 0.9) * 0.9 , rot)
-        prop("fern_02", (c[0], c[1], zb + 0.3), 0.3, rot)
-        prop("periwinkle_plant", (c[0] + o * 0.0 + (0.2 if r["axis"] == "y" else 0) , c[1] + (0.2 if r["axis"] == "x" else 0), zb + 0.12), 0.3, rot)
+        ground = r["z0"] < H - 0.3
+        if ground:
+            off = WALL / 2 + 0.35
+            c = (uc, r["plane"] + o * off) if r["axis"] == "x" else (r["plane"] + o * off, uc)
+            rot = 0.0 if r["axis"] == "x" else math.pi / 2
+            # a thick green hedge of real plants: two staggered rows of large-leaf plants
+            mix = ("anthurium_botany_01--a", "calathea_orbifolia_01--a", "anthurium_botany_01--b", "calathea_orbifolia_01--c",
+                   "anthurium_botany_01--c", "calathea_orbifolia_01--e", "fern_02", "calathea_orbifolia_01--b")
+            for k in range(8):
+                du = -0.85 + (k % 4) * 0.57
+                dn = 0.0 if k < 4 else 0.3
+                if r["axis"] == "x":
+                    pp = (c[0] + du, c[1] + o * (dn - 0.1))
+                else:
+                    pp = (c[0] + o * (dn - 0.1), c[1] + du)
+                prop(mix[(k + n) % len(mix)], (pp[0], pp[1], 0.0), 0.7 + 0.1 * ((k * 7) % 3), None)
+            continue
+        off = WALL / 2 + 0.2
+        zb = r["z0"] - 0.4
+        cnt = max(1, int(round(w / 1.3)))
+        for k in range(cnt):
+            uk = uc + (k - (cnt - 1) / 2) * 0.75 if cnt > 1 else uc
+            if r["axis"] == "x":
+                c = (uk, r["plane"] + o * off); rot = 0.0
+                for sgn in (-1, 1):
+                    D.box((uk + sgn * 0.22, r["plane"] + o * (WALL / 2 + 0.1), zb - 0.02), (0.03, 0.2, 0.03), "metal")
+            else:
+                c = (r["plane"] + o * off, uk); rot = math.pi / 2
+                for sgn in (-1, 1):
+                    D.box((r["plane"] + o * (WALL / 2 + 0.1), uk + sgn * 0.22, zb - 0.02), (0.2, 0.03, 0.03), "metal")
+            prop("planter_box_01", (c[0], c[1], zb), 0.25, rot)
+            prop("fern_02", (c[0], c[1], zb + 0.2), 0.12, rot)
+            prop("periwinkle_plant", (c[0] + (0.12 if r["axis"] == "y" else 0), c[1] + (0.12 if r["axis"] == "x" else 0), zb + 0.1), 0.15, rot)
+
+SHRUB_H = 1.7
 
 def garden_pond(cx, cy, rx=1.7, ry=1.2, seed=5):
     """A natural garden pond: a low earth bank around an irregular, kidney-shaped pool, real boulders
@@ -890,30 +986,156 @@ def skywalk_piece(length, name):
 # --------------------------------------------------------------------------
 # Interior furniture
 # --------------------------------------------------------------------------
-def room_furnish(cx, cy, z, kind, corner=(1, 1)):
-    """A few boxes so the rooms read as rooms. Kept to one corner so doors and stairs stay clear."""
-    sx, sy = corner
-    bx, by = cx + sx * 1.0, cy + sy * 1.0
-    if kind == "bed":
-        D.box((bx, by, z + 0.25), (1.6, 2.0, 0.4), "white")
-        D.box((bx, by + sy * 0.75, z + 0.5), (1.3, 0.4, 0.12), "fabric")
-        D.box((bx - sx * 1.0, by - sy * 0.5, z + 0.3), (0.4, 0.4, 0.6), "wood")
-    elif kind == "lounge":
-        D.box((bx, by, z + 0.3), (2.0, 0.8, 0.6), "fabric")
-        D.box((bx - sx * 0.4, by + sy * 0.55, z + 0.6), (2.0, 0.2, 0.6), "fabric")
-        D.box((bx - sx * 1.5, by - sy * 1.2, z + 0.2), (0.9, 0.9, 0.4), "wood")
+LIGHTS = []
+OPEN = {}   # (floor, i, j, side) -> list of (u0, u1, v0) openings, filled while the walls are laid out
+
+def reg(f, i, j, side, holes):
+    OPEN.setdefault((f, i, j, side), []).extend((h["u0"], h["u1"], h["v0"]) for h in holes)
+
+def face(dx, dy):
+    """Yaw that points a model's front (+Z in Godot) along the Blender direction (dx, dy)."""
+    return math.atan2(-dx, dy)
+
+def prop_f(model, pos, h, yaw):
+    """prop() for models whose front is -Z in their own frame."""
+    prop(model, pos, h, yaw + math.pi)
+
+# model sizes (x, y, z in the model's own frame); fronts: Sofa/day bed/chair +Z, arm chair -X
+DIMS = {
+    "Sofa_01": (1.571, 0.797, 0.658), "modern_arm_chair_01": (0.820, 1.023, 0.987),
+    "vintage_day_bed": (1.973, 1.127, 0.855), "painted_wooden_chair_01": (0.432, 0.956, 0.540),
+    "WoodenTable_01": (1.800, 0.549, 0.657), "dining_table": (2.256, 0.877, 1.390),
+    "modern_coffee_table_01": (0.6, 0.39, 1.202), "side_table_01": (0.55, 0.551, 0.45),
+}
+NORMAL = {"n": (0, 1), "s": (0, -1), "e": (1, 0), "w": (-1, 0)}
+
+def fp(model, h):
+    sx, sy, sz = DIMS[model]
+    k = h / sy
+    return sx * k, sz * k
+
+class Room:
+    """Places furniture inside one 4x4 room without blocking doors, and with every piece
+    standing against a wall or facing the thing it is used with."""
+    LIM = 1.85
+
+    def __init__(self, f, i, j):
+        self.f, self.i, self.j = f, i, j
+        self.cx, self.cy = cc(i, j)
+        self.z = f * H
+        self.rects = []
+        for side, (nx, ny) in NORMAL.items():
+            for (u0, u1, v0) in OPEN.get((f, i, j, side), []):
+                if v0 > 0.5:
+                    continue
+                depth = 1.0 if v0 < 0.1 else 0.45
+                self.rects.append(self.wall_rect(side, (u0 + u1) / 2, (u1 - u0) + 0.5, depth, edge=True))
+
+    def wall_rect(self, side, u, w, d, edge=False, gap=0.03):
+        nx, ny = NORMAL[side]
+        c = self.LIM - d / 2 - (0.0 if edge else gap)
+        if side in ("n", "s"):
+            x, y, ex, ey = u, ny * c, w, d
+        else:
+            x, y, ex, ey = nx * c, u, d, w
+        return (x - ex / 2, x + ex / 2, y - ey / 2, y + ey / 2)
+
+    def free(self, r, margin=0.05):
+        if r[0] < -self.LIM or r[1] > self.LIM or r[2] < -self.LIM or r[3] > self.LIM:
+            return False
+        for q in self.rects:
+            if r[0] < q[1] + margin and r[1] > q[0] - margin and r[2] < q[3] + margin and r[3] > q[2] - margin:
+                return False
+        return True
+
+    def put(self, model, h, r, yaw, up=0.0):
+        self.rects.append(r)
+        x, y = self.cx + (r[0] + r[1]) / 2, self.cy + (r[2] + r[3]) / 2
+        prop(model, (x, y, self.z + up), h, yaw)
+        return x, y
+
+    def on_wall(self, model, h, sides, us, depth_axis="z", yaw_fix=None):
+        """Back against a wall, front toward the room. Returns (side, u, rect) or None."""
+        w0, d0 = fp(model, h)
+        if model == "modern_arm_chair_01":
+            w, d = d0, w0
+        else:
+            w, d = w0, d0
+        for side in sides:
+            nx, ny = NORMAL[side]
+            for u in us:
+                r = self.wall_rect(side, u, w, d)
+                if self.free(r):
+                    if model == "modern_arm_chair_01":
+                        yaw = math.atan2(-ny, -nx)
+                    else:
+                        yaw = face(-nx, -ny) + math.pi
+                    self.put(model, h, r, yaw)
+                    return side, u, r, w, d
+        return None
+
+def room_furnish(f, i, j, kind, sides=("w", "s", "e", "n")):
+    R = Room(f, i, j)
+    us = (-1.0, 1.0, 0.0, -0.6, 0.6)
+    others = [sd for sd in ("n", "s", "e", "w")]
+    if kind == "lounge":
+        got = R.on_wall("Sofa_01", 0.8, sides, us)
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            ctd = fp("modern_coffee_table_01", 0.4)
+            tab = R.wall_rect(side, u, ctd[1], ctd[0])
+            dx, dy = -nx * (d + 0.4), -ny * (d + 0.4)
+            tab = (tab[0] + dx, tab[1] + dx, tab[2] + dy, tab[3] + dy)
+            if R.free(tab):
+                R.put("modern_coffee_table_01", 0.4, tab, face(-nx, -ny) + math.pi / 2)
+        perp = [sd for sd in others if got is None or sd != got[0]]
+        R.on_wall("modern_arm_chair_01", 0.85, perp, (-1.0, 1.0, 0.0))
+    elif kind == "bed":
+        got = R.on_wall("vintage_day_bed", 0.85, sides, us)
+        if got:
+            side, u, r, w, d = got
+            for du in (w / 2 + 0.4, -(w / 2 + 0.4)):
+                st = R.wall_rect(side, u + du, 0.5, 0.45)
+                if R.free(st):
+                    x, y = R.put("side_table_01", 0.5, st, face(*[-v for v in NORMAL[side]]))
+                    prop("desk_lamp_arm_01", (x, y, R.z + 0.5), 0.4, face(*[-v for v in NORMAL[side]]))
+                    break
     elif kind == "kitchen":
-        D.box((bx, by, z + 0.45), (2.4, 0.6, 0.9), "concrete_dark")
-        D.box((bx, by - sy * 1.4, z + 0.37), (1.2, 0.8, 0.75), "wood")
-        for k in (-1, 1):
-            D.box((bx - sx * 0.2, by - sy * (1.4 + k * 0.7), z + 0.25), (0.4, 0.4, 0.5), "wood")
+        # table against a wall (long side), chairs on the open side facing it
+        got = R.on_wall("dining_table", 0.72, ("n", "s", "w", "e"), (0.0, -0.4, 0.4, -0.8, 0.8))
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            cw, cd = fp("painted_wooden_chair_01", 0.9)
+            for du in (-0.5, 0.5):
+                c = R.wall_rect(side, u + du, cw, cd)
+                dx, dy = -nx * (d + 0.0), -ny * (d + 0.0)
+                c = (c[0] + dx, c[1] + dx, c[2] + dy, c[3] + dy)
+                if R.free(c, margin=0.0):
+                    R.put("painted_wooden_chair_01", 0.9, c, face(nx, ny) + math.pi)   # faces the table (toward the wall)
+            x, y = R.cx + (r[0] + r[1]) / 2, R.cy + (r[2] + r[3]) / 2
+            prop("brass_pot_01", (x, y, R.z + 0.72), 0.2, 0.0)
     elif kind == "study":
-        D.box((bx, by, z + 0.4), (1.6, 0.7, 0.8), "wood")
-        D.box((bx, by + sy * 0.35, z + 1.1), (1.6, 0.25, 0.04), "wood")
-        D.box((bx, by + sy * 0.35, z + 1.6), (1.6, 0.25, 0.04), "wood")
-    pot(cx - sx * 1.5, cy - sy * 1.5, z, 0.25, 0.45)
-    # ceiling lamp
-    D.cyl((cx, cy, z + H - SLAB - 0.05), 0.25, 0.08, "glow", 12)
+        got = R.on_wall("WoodenTable_01", 0.6, sides, us)
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            cw, cd = fp("painted_wooden_chair_01", 0.9)
+            ch = R.wall_rect(side, u, cw, cd)
+            ch = (ch[0] - nx * (d + 0.05), ch[1] - nx * (d + 0.05), ch[2] - ny * (d + 0.05), ch[3] - ny * (d + 0.05))
+            if R.free(ch):
+                R.put("painted_wooden_chair_01", 0.9, ch, face(nx, ny) + math.pi)   # faces the desk (toward the wall)
+            prop("desk_lamp_arm_01", (R.cx + (r[0] + r[1]) / 2 + (0.5 if side in ("n", "s") else 0) * 0, R.cy + (r[2] + r[3]) / 2, R.z + 0.6), 0.4, face(-nx, -ny))
+    # a pot in a free corner
+    for (sx, sy) in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
+        x0, x1 = (1.35, 1.85) if sx > 0 else (-1.85, -1.35)
+        y0, y1 = (1.35, 1.85) if sy > 0 else (-1.85, -1.35)
+        if R.free((x0, x1, y0, y1)):
+            R.put("planter_pot_clay", 0.45, (x0, x1, y0, y1), 0.0)
+            break
+    D.cyl((R.cx, R.cy, R.z + H - SLAB - 0.05), 0.25, 0.08, "glow", 12)
+    LIGHTS.append((R.cx, R.cy, R.z + H - SLAB - 0.3))
 
 # --------------------------------------------------------------------------
 # Assembly: one layered building
@@ -937,7 +1159,6 @@ def exterior_override():
         (0, 2, 1, "e"): [win(0.0, 2.6, 0.3, 2.5)],
         (1, 1, 0, "e"): [bdoor(0.0)],
         (1, 0, 1, "n"): [bdoor(0.0)],
-        (1, 1, 1, "n"): [door(-1.45, 0.9, 2.3, "bdoor")],
         (1, 0, 0, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
         (2, 0, 1, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
         (2, 0, 1, "e"): [bdoor(0.0)],
@@ -964,16 +1185,18 @@ def build_layered(rng_seed=3):
     global RNG
     RNG = random.Random(rng_seed)
     new_scene()
-    RAMPS.clear()
+    RAMPS.clear(); OPEN.clear(); LIGHTS.clear()
     ov = exterior_override()
     # --- floor slabs -------------------------------------------------------------
     for (i, j) in FLOORS[0]:
         x, y = cc(i, j)
-        slab(x, y, 0.0, over=overhang((i, j), FLOORS[0]))
-        slab(x, y, H, holes=stair_hole() if (i, j) == (1, 1) else (), over=overhang((i, j), FLOORS[0]))
+        slab(x, y, 0.0, over=overhang((i, j), FLOORS[0]), top="floor_wood")
+        slab(x, y, H, holes=stair_hole() if (i, j) == (1, 1) else (), over=overhang((i, j), FLOORS[0]),
+             top=("floor_wood" if (i, j) in FLOORS[1] else None), bottom="ceiling")
     for (i, j) in FLOORS[1]:
         x, y = cc(i, j)
-        slab(x, y, 2 * H, holes=stair_hole(True) if (i, j) == (0, 0) else (), over=overhang((i, j), FLOORS[1]))
+        slab(x, y, 2 * H, holes=stair_hole(True) if (i, j) == (0, 0) else (), over=overhang((i, j), FLOORS[1]),
+             top=("floor_wood" if ((i, j) in FLOORS[2] or (i, j) == POD) else None), bottom="ceiling")
     for (i, j) in FLOORS[2]:
         x, y = cc(i, j)
         sloped_roof(x, y, 3 * H, "w", 0.12)
@@ -996,6 +1219,8 @@ def build_layered(rng_seed=3):
                         key = (f, (i, j), (ni, nj))
                         u = PART.get(key, 0.0)
                         holes = [door(u)] if u is not None else []
+                        reg(f, i, j, side, holes)
+                        reg(f, ni, nj, {"n": "s", "s": "n", "e": "w", "w": "e"}[side], holes)
                         wall(wx, wy, axis, z0, hgt, holes, outv, exterior=False, door_leaf=False)
                     continue
                 if f == 2 and (ni, nj) == POD:
@@ -1004,6 +1229,7 @@ def build_layered(rng_seed=3):
                     holes = ov.get((f, i, j, side))
                     if holes is None:
                         holes = [win(-1.0, 1.2), win(1.0, 1.2)]
+                reg(f, i, j, side, holes)
                 wall(wx, wy, axis, z0, hgt, holes, outv, exterior=True)
     # --- pod (dome room) on floor 2 over cell (1,0), door opening north to the terrace ---------
     px, py = cc(*POD)
@@ -1013,8 +1239,8 @@ def build_layered(rng_seed=3):
     D.cyl((px, py, 2 * H + 0.2), 0.6, 0.4, "wood", 16)
 
     # --- balconies (each with a door in its wall and railing all round) ----------------------
-    balcony(-4.0, 2.0, H, "n", 2.6, 1.5)             # F1 north of cell (0,1)
-    balcony(-1.45, 2.0 - 0.0, H, "n", 1.4, 1.5)      # F1 north of the stair-well corridor
+    # one balcony per room: only the bedroom of cell (0,1) opens onto it
+    balcony(-4.0, 2.0, H, "n", 2.6, 1.5)
     # --- skywalk sockets -----------------------------------------------------------------------
     # Optional skywalk snap points: invisible markers only, nothing built on the walls.
     # Each sits on the outer wall face at floor level and points outward.
@@ -1028,12 +1254,11 @@ def build_layered(rng_seed=3):
     # --- terraces (open roofs) -----------------------------------------------------------------
     # east terrace (floor 1 level) over cells (2,0),(2,1)
     rail_rect(2.0, -4.0, 6.0, 4.0, H, skip=("w",))
-    greenhouse(4.2, 2.5, H, 3.2, 2.4, 2.1, "s")
-    planter_bed(5.5, -1.0, H, 0.5, 2.4, 0.45)
+    greenhouse(4.2, 2.8, H, 3.2, 2.2, 2.1, "s")
+    planter_bed(5.6, -2.0, H, 0.5, 2.4, 0.45)
     planter_bed(4.0, -3.6, H, 3.0, 0.5, 0.45)
-    solar_fan_set(3.8, -1.2, H, panels=2)
-    pot(3.4, 0.3, H, 0.22, 0.35)
-    D.box((4.6, 0.0, H + 0.45), (1.0, 1.0, 0.04), "wood"); D.cyl((4.6, 0.0, H + 0.22), 0.1, 0.44, "metal", 8)
+    solar_fan_set(3.6, 0.1, H, panels=2)   # kept out of the lane in front of the terrace door (y -2.75..-1.25)
+    pot(2.5, -3.2, H, 0.22, 0.35)
     # terrace over (1,1) at floor 2 level (north of the dome pod)
     rail_rect(-2.0, 0.0, 2.0, 4.0, 2 * H, skip=("w", "s"))
     greenhouse(1.0, 3.1, 2 * H, 2.0, 1.5, 2.0, "s")
@@ -1041,18 +1266,18 @@ def build_layered(rng_seed=3):
     pot(-1.5, 1.2, 2 * H); pot(-0.8, 0.6, 2 * H, 0.22, 0.35)
     # drain grate and downspout from this terrace down to the east terrace
     D.box((1.0, 0.9, 2 * H + 0.01), (0.5, 0.3, 0.02), "metal")
-    downspout(2.0, 0.9, 2 * H - 0.2, H + 1.1, 1, 0)
-    barrel(2.5, 0.9, H, 0.36, 1.05, (0, -1))
-    gutter(2.0, 0.1, 2.0, 1.7, 2 * H - 0.1)
+    downspout(2.25, 0.9, 2 * H - 0.1, H + 1.5, 1, 0)
+    barrel(2.59, 0.9, H, 0.36, 1.05, (0, -1))
+    gutter(2.25, 0.1, 2.25, 1.7, 2 * H - 0.1)
     # --- main roof (floor 3 level): gutter on the low (west) edge + downspout, solar + fans ----------
-    gutter(-6.15, -4.0, -6.15, 4.0, 3 * H - 0.14)
-    downspout(-6.1, 3.85, 3 * H - 0.2, 1.1, -1, 0)
-    barrel(-6.52, 3.85, 0.0, 0.45, 1.05, (0, -1))
+    gutter(-6.25, -4.0, -6.25, 4.0, 3 * H - 0.14)
+    downspout(-6.25, 3.85, 3 * H - 0.14, 1.5, -1, 0)
+    barrel(-6.59, 3.85, 0.0, 0.45, 1.05, (0, -1))
     # east terrace roof water: gutter on its east edge, one downspout into a barrel, one into a rain pool
-    gutter(6.2, -3.9, 6.2, 3.9, H - 0.1)
-    downspout(6.2, -3.6, H - 0.2, 1.1, 1, 0)
-    barrel(6.62, -3.6, 0.0, 0.45, 1.05, (0, -1))
-    downspout(6.2, 3.4, H - 0.2, 0.75, 1, 0)
+    gutter(6.25, -3.9, 6.25, 3.9, H - 0.1)
+    downspout(6.25, -3.6, H - 0.1, 1.5, 1, 0)
+    barrel(6.59, -3.6, 0.0, 0.45, 1.05, (0, -1))
+    downspout(6.25, 3.4, H - 0.1, 1.0, 1, 0)
     garden_pond(8.7, 3.2, 1.5, 1.05)
     solar_fan_set(-4.0, -2.4, 3 * H - 0.12, panels=3)
     greenhouse(-3.8, 2.4, 3 * H - 0.12, 3.2, 2.2, 2.0, "s")
@@ -1081,15 +1306,14 @@ def build_layered(rng_seed=3):
     pot(ex - 1.5, ey + CELL / 2 + 0.5, 0.0, 0.3, 0.5)
     window_planters(2)
     # --- interiors ----------------------------------------------------------------------------------
-    room_furnish(*cc(0, 1), 0.0, "lounge", (-1, 1))
-    room_furnish(*cc(0, 0), 0.0, "kitchen", (-1, -1))
-    room_furnish(*cc(1, 0), 0.0, "study", (1, -1))
-    room_furnish(*cc(2, 0), 0.0, "lounge", (1, -1))
-    room_furnish(*cc(2, 1), 0.0, "bed", (1, 1))
-    room_furnish(*cc(0, 1), H, "bed", (-1, 1))
-    room_furnish(*cc(1, 0), H, "lounge", (1, -1))
-    room_furnish(*cc(0, 1), 2 * H, "study", (-1, 1))
-    room_furnish(*cc(0, 0), 2 * H, "bed", (-1, -1))
+    OPEN_ROOMS = [
+        (0, 0, 1, "lounge", ("w", "n", "s", "e")), (0, 0, 0, "kitchen", ()), (0, 1, 0, "study", ("s", "w", "e")),
+        (0, 2, 0, "lounge", ("e", "s", "n", "w")), (0, 2, 1, "bed", ("n", "e", "s", "w")),
+        (1, 0, 1, "bed", ("w", "n", "s", "e")), (1, 1, 0, "lounge", ("s", "w", "e", "n")),
+        (2, 0, 1, "study", ("w", "n", "s", "e")),
+    ]
+    for (f_, i_, j_, k_, sd_) in OPEN_ROOMS:
+        room_furnish(f_, i_, j_, k_, sd_)
 
 def finish(name="layered_a", bevel=True):
     root = bpy.data.objects.new(name, None)
@@ -1118,6 +1342,11 @@ def finish(name="layered_a", bevel=True):
         e.location = pos
         e.scale = (hgt, hgt, hgt)
         e.rotation_euler = (0, 0, RNG.uniform(0, math.tau) if rot is None else rot)
+        e.parent = root
+    for idx, pos in enumerate(LIGHTS):
+        e = bpy.data.objects.new("LIGHT__%d" % idx, None)
+        bpy.context.collection.objects.link(e)
+        e.location = pos
         e.parent = root
     for idx, (model, part, pos, rotz, flip, sc) in enumerate(KITS):
         e = bpy.data.objects.new("KIT__%s__%s__%d" % (model, part, idx), None)

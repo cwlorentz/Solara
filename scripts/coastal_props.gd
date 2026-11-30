@@ -60,6 +60,13 @@ static func apply(root: Node) -> void:
 		inst.scale = Vector3.ONE * s
 		inst.position = Vector3(-(bb.position.x + bb.size.x / 2) * s, -bb.position.y * s, -(bb.position.z + bb.size.z / 2) * s)
 		n.add_child(inst)
+	for n in root.find_children("LIGHT__*", "Node3D", true, false):
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.88, 0.7)
+		l.light_energy = 0.9
+		l.omni_range = 5.0
+		l.shadow_enabled = false
+		n.add_child(l)
 	for n in root.find_children("KIT__*", "Node3D", true, false):
 		var bits := String(n.name).split("__")
 		if bits.size() < 4:
@@ -68,13 +75,17 @@ static func apply(root: Node) -> void:
 		if ps == null:
 			continue
 		var inst: Node3D = ps.instantiate()
-		var found := inst.find_child(bits[2], true, false) as Node3D
+		# a part name ending in _ORIGIN keeps the model's own origin (so pipe joints line up exactly)
+		var keep_origin := bits[2].ends_with("_ORIGIN")
+		var part_name := bits[2].trim_suffix("_ORIGIN")
+		var found := inst.find_child(part_name, true, false) as Node3D
 		if found == null:
 			inst.free()
 			continue
 		inst = _isolate(inst, found)
 		var bb := _aabb(inst)
-		inst.position = -(bb.position + bb.size / 2)
+		if not keep_origin:
+			inst.position = -(bb.position + bb.size / 2)
 		var holder := Node3D.new()
 		holder.add_child(inst)
 		n.add_child(holder)
