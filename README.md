@@ -31,3 +31,6 @@ The look: ancient sandstone castle structures blended with smooth concrete dome 
 - `tools/blender/` Python scripts that build the building kits; `tools/mockups/` concept mockups
 
 Free CC0 models and textures come from Poly Haven. Your own `.glb` models go in `assets/imported/`.
+
+## Magic gameplay (default scene)
+`scenes/magic_dev.tscn` is a first-person magic prototype in the look-dev world: six spells that work as both weapons and tools (Firebolt, Frost, Spark, Stone, Gale Step, Mend), mana, a Magic level that grows as you cast, mossling enemies, and three beacons by the lake to light. Controls: WASD, Shift, Space, mouse; 1-6 or wheel to pick a spell, left click to cast, T for dusk. Code is in `scripts/magic_game.gd`.

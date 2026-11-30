@@ -8,6 +8,7 @@ const GORGE_ORIGIN := Vector3(0, 400, 0)
 const WATER_Y := -0.8
 
 var cam: Camera3D
+var fly_mode := true   # free-fly camera; gameplay scenes turn this off
 var _nz := FastNoiseLite.new()
 var _nz3 := FastNoiseLite.new()
 var _env: Environment
@@ -916,6 +917,8 @@ func _process(dt: float) -> void:
 		_update_reflection()
 		if _water_mi and cam:
 			_water_mi.global_position = Vector3(cam.global_position.x, WATER_Y, cam.global_position.z)
+	if not fly_mode:
+		return
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0
 	if Input.is_key_pressed(KEY_S): v.z += 1.0
