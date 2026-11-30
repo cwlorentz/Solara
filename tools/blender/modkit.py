@@ -1158,7 +1158,6 @@ def exterior_override():
         (0, 2, 1, "e"): [win(0.0, 2.6, 0.3, 2.5)],
         (1, 1, 0, "e"): [bdoor(0.0)],
         (1, 0, 1, "n"): [bdoor(0.0)],
-        (1, 1, 1, "n"): [door(-1.45, 0.9, 2.3, "bdoor")],
         (1, 0, 0, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
         (2, 0, 1, "w"): [win(-1.0, 1.2), win(1.0, 1.2)],
         (2, 0, 1, "e"): [bdoor(0.0)],
@@ -1239,8 +1238,8 @@ def build_layered(rng_seed=3):
     D.cyl((px, py, 2 * H + 0.2), 0.6, 0.4, "wood", 16)
 
     # --- balconies (each with a door in its wall and railing all round) ----------------------
-    # one continuous balcony serving both doors (cell (0,1) and the stair-well corridor)
-    balcony(-3.025, 2.0, H, "n", 4.55, 1.5)
+    # one balcony per room: only the bedroom of cell (0,1) opens onto it
+    balcony(-4.0, 2.0, H, "n", 2.6, 1.5)
     # --- skywalk sockets -----------------------------------------------------------------------
     # Optional skywalk snap points: invisible markers only, nothing built on the walls.
     # Each sits on the outer wall face at floor level and points outward.
