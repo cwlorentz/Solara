@@ -60,6 +60,13 @@ static func apply(root: Node) -> void:
 		inst.scale = Vector3.ONE * s
 		inst.position = Vector3(-(bb.position.x + bb.size.x / 2) * s, -bb.position.y * s, -(bb.position.z + bb.size.z / 2) * s)
 		n.add_child(inst)
+	for n in root.find_children("LIGHT__*", "Node3D", true, false):
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.88, 0.7)
+		l.light_energy = 0.9
+		l.omni_range = 5.0
+		l.shadow_enabled = false
+		n.add_child(l)
 	for n in root.find_children("KIT__*", "Node3D", true, false):
 		var bits := String(n.name).split("__")
 		if bits.size() < 4:
