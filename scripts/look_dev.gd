@@ -504,17 +504,64 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
 
 var _water_mat: ShaderMaterial
+var _refl_vp: SubViewport
+var _refl_cam: Camera3D
+
+## a seamless noise picture, turned into a smooth normal map (or kept as a height picture)
+func _noise_tex(freq: float, seed_v: int, as_normal: bool, bump: float = 6.0) -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = seed_v
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n.fractal_octaves = 4
+	n.frequency = freq
+	var img := n.get_seamless_image(512, 512, false, true)
+	img.convert(Image.FORMAT_RGBA8)
+	if as_normal:
+		img.bump_map_to_normal_map(bump)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 func _water() -> void:
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = load("res://shaders/painterly_water.gdshader") as Shader
 	_water_mat.set_shader_parameter("gl_compat", 1.0 if RenderingServer.get_rendering_device() == null else 0.0)
+	_water_mat.set_shader_parameter("normal_a", _noise_tex(0.012, 21, true, 7.0))
+	_water_mat.set_shader_parameter("normal_b", _noise_tex(0.03, 22, true, 5.0))
+	_water_mat.set_shader_parameter("foam_tex", _noise_tex(0.02, 23, false))
+	# a mirror camera renders the scenery upside down for the reflection
+	_refl_vp = SubViewport.new()
+	_refl_vp.size = Vector2i(960, 540)
+	_refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_refl_vp.world_3d = get_viewport().world_3d
+	_refl_vp.msaa_3d = Viewport.MSAA_DISABLED
+	add_child(_refl_vp)
+	_refl_cam = Camera3D.new()
+	_refl_cam.cull_mask = 1048575 & ~2   # everything except the water itself
+	_refl_vp.add_child(_refl_cam)
+	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(3000, 3000)
 	pm.subdivide_width = 8
 	pm.subdivide_depth = 8
 	var mi := _add_mesh(pm, _water_mat, Vector3(0, WATER_Y, 0))
+	mi.layers = 2
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _update_reflection() -> void:
+	if _refl_cam == null or cam == null:
+		return
+	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.5).round())
+	if vs.x > 16 and vs != _refl_vp.size:
+		_refl_vp.size = vs
+	var cp := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	_refl_cam.fov = cam.fov
+	_refl_cam.near = cam.near
+	_refl_cam.far = cam.far
+	_refl_cam.global_position = Vector3(cp.x, 2.0 * WATER_Y - cp.y, cp.z)
+	var f2 := Vector3(fwd.x, -fwd.y, fwd.z)
+	_refl_cam.look_at(_refl_cam.global_position + f2, Vector3.UP)
 
 # ------------------------------------------------------------------ vista
 func _pine(pos: Vector3, h: float, rng: RandomNumberGenerator) -> void:
@@ -810,6 +857,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(dt: float) -> void:
 	if _water_mat and _sun:
 		_water_mat.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
+		_update_reflection()
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0
 	if Input.is_key_pressed(KEY_S): v.z += 1.0
