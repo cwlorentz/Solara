@@ -467,41 +467,6 @@ vec3 lawn(vec2 p) {
 	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
 	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
 }
-// rounded pebbles packed together, each shaded like a little painted stone
-vec3 pebbles(vec2 p, vec3 base) {
-	vec2 q = p * 2.6;
-	vec2 i = floor(q);
-	vec2 f = fract(q);
-	float best = 8.0;
-	float bh = 0.0;
-	vec2 bd = vec2(0.0);
-	float brad = 0.3;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			vec2 o = vec2(hash(i + g + 3.1), hash(i + g + 17.3));
-			vec2 d = g + 0.2 + 0.6 * o - f;
-			float rad = 0.3 + 0.22 * hash(i + g + 5.1);
-			float e = length(d) - rad;
-			if (e < best) {
-				best = e;
-				bh = hash(i + g + 9.7);
-				bd = d;
-				brad = rad;
-			}
-		}
-	}
-	float inside = 1.0 - smoothstep(-0.02, 0.03, best);
-	vec3 pc = mix(vec3(0.68, 0.64, 0.6), vec3(0.8, 0.64, 0.58), smoothstep(0.25, 0.5, bh));
-	pc = mix(pc, vec3(0.72, 0.62, 0.44), smoothstep(0.5, 0.7, bh));
-	pc = mix(pc, vec3(0.56, 0.6, 0.64), smoothstep(0.78, 0.9, bh));
-	// light from the upper left, a darker underside and a soft dark rim
-	vec2 nd = -bd / brad;
-	float lit = 0.5 + 0.5 * dot(nd, normalize(vec2(-0.6, -0.8)));
-	pc *= 0.78 + 0.34 * lit;
-	pc *= 1.0 - 0.28 * smoothstep(-0.1, 0.0, best);
-	return mix(base * 0.55, pc, inside);
-}
 vec3 ground_color(vec3 gpos, vec3 gnor) {
 	vec2 p = gpos.xz;
 	vec3 grass = lawn(p);
@@ -516,9 +481,6 @@ vec3 ground_color(vec3 gpos, vec3 gnor) {
 	// shoreline sand and the lake bed
 	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, gpos.y + 0.8)) * step(gpos.y, 0.6));
 	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)) * 0.55);
-	// sand and the lake bed are covered in pebbles, so the shallows have texture to look through at
-	float pw = 1.0 - smoothstep(0.05, 0.35, gpos.y);
-	col = mix(col, pebbles(gpos.xz, col * mix(vec3(1.0), vec3(0.9, 0.85, 0.75), vnoise(gpos.xz * 2.0))), pw);
 	return col;
 }
 """
@@ -604,16 +566,43 @@ var _refl_cam: Camera3D
 
 ## a seamless noise picture, turned into a smooth normal map (or kept as a height picture)
 func _noise_tex(freq: float, seed_v: int, as_normal: bool, bump: float = 6.0) -> ImageTexture:
+	# Built from smooth floating-point noise, then stored in a half-float picture. The old version went through an
+	# 8-bit picture, which only has 256 height steps, so the water normals came out stepped and blocky.
+	var size := 256
+	var cells := freq * 512.0
 	var n := FastNoiseLite.new()
 	n.seed = seed_v
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n.fractal_type = FastNoiseLite.FRACTAL_FBM
 	n.fractal_octaves = 4
-	n.frequency = freq
-	var img := n.get_seamless_image(512, 512, false, true)
-	img.convert(Image.FORMAT_RGBA8)
-	if as_normal:
-		img.bump_map_to_normal_map(bump)
+	n.frequency = 1.0
+	var hs := PackedFloat32Array()
+	hs.resize(size * size)
+	for y in size:
+		var fy := float(y) / size
+		var wy := fy * cells
+		for x in size:
+			var fx := float(x) / size
+			var wx := fx * cells
+			# four shifted copies blended so the picture tiles with no seam
+			hs[y * size + x] = (n.get_noise_2d(wx, wy) * (1.0 - fx) * (1.0 - fy)
+				+ n.get_noise_2d(wx - cells, wy) * fx * (1.0 - fy)
+				+ n.get_noise_2d(wx, wy - cells) * (1.0 - fx) * fy
+				+ n.get_noise_2d(wx - cells, wy - cells) * fx * fy) * 1.6
+	var img := Image.create(size, size, false, Image.FORMAT_RGBAH)
+	var k := bump * 0.01 * size / cells * 0.5
+	for y in size:
+		for x in size:
+			if as_normal:
+				var hl := hs[y * size + (x - 1 + size) % size]
+				var hr := hs[y * size + (x + 1) % size]
+				var hu := hs[((y - 1 + size) % size) * size + x]
+				var hd := hs[((y + 1) % size) * size + x]
+				var nv := Vector3((hl - hr) * k, (hu - hd) * k, 1.0).normalized()
+				img.set_pixel(x, y, Color(nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, nv.z * 0.5 + 0.5, 1.0))
+			else:
+				var h := hs[y * size + x] * 0.5 + 0.5
+				img.set_pixel(x, y, Color(h, h, h, 1.0))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -626,7 +615,7 @@ func _water() -> void:
 	_water_mat.set_shader_parameter("foam_tex", _noise_tex(0.02, 23, false))
 	# a mirror camera renders the scenery upside down for the reflection
 	_refl_vp = SubViewport.new()
-	_refl_vp.size = Vector2i(960, 540)
+	_refl_vp.size = Vector2i(1280, 720)
 	_refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_refl_vp.world_3d = get_viewport().world_3d
 	_refl_vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -682,7 +671,7 @@ func _polar_mesh() -> ArrayMesh:
 func _update_reflection() -> void:
 	if _refl_cam == null or cam == null:
 		return
-	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.5).round())
+	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.75).round())
 	if vs.x > 16 and vs != _refl_vp.size:
 		_refl_vp.size = vs
 	var cp := cam.global_position
