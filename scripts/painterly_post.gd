@@ -97,6 +97,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var on: bool = _mat.get_shader_parameter("enabled") < 0.5
 		_mat.set_shader_parameter("enabled", 1.0 if on else 0.0)
 
+func tune(param: String, value) -> void:
+	if _mat:
+		_mat.set_shader_parameter(param, value)
+
 func set_enabled(on: bool) -> void:
 	if _mat:
 		_mat.set_shader_parameter("enabled", 1.0 if on else 0.0)
