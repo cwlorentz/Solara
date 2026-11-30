@@ -6,7 +6,7 @@ The look: ancient sandstone castle structures blended with smooth concrete dome 
 ## Open it
 1. Download or clone this repo.
 2. Open Godot, click **Import**, and pick the `project.godot` file.
-3. Press **Play** (F5), or open one of the scenes below and press **F6**.
+3. Press **Play** (F5) to open the look-dev scene, or open any scene below and press **F6**.
 
 ## Scenes
 | Scene | What it is |
