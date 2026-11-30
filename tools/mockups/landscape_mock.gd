@@ -52,35 +52,43 @@ func base_h(x: float, z: float) -> float:
 const BOWL := Vector2(-8.0, 4.0)
 
 func coast_s(x: float, z: float) -> float:
-	var dx: float = (x + 28.0) / 100.0
-	var dz: float = z / 74.0
-	var d: float = sqrt(dx * dx + dz * dz)
-	var th: float = atan2(dz, dx)
-	var cd: float = 1.0 + 0.10 * sin(3.0 * th + 1.0) + 0.07 * sin(5.0 * th + 2.0) + 0.04 * sin(9.0 * th + 0.5) + 0.03 * sin(13.0 * th)
-	var s: float = cd - d
+	# the sea lies to the east and the south; the land runs inland to the north and west
+	var xc: float = 70.0 + 12.0 * sin(z * 0.05 + 0.6) + 7.0 * sin(z * 0.13)
+	var zc: float = 62.0 + 9.0 * sin(x * 0.04 + 1.0) + 6.0 * sin(x * 0.11)
+	var sx: float = (xc - x) / 100.0
+	var sz: float = (zc - z) / 100.0
+	var k := 14.0
+	var s: float = -log(exp(-k * sx) + exp(-k * sz)) / k
 	s -= 0.5 * exp(-((x - 76.0) * (x - 76.0) / (2.0 * 17.0 * 17.0) + (z - 6.0) * (z - 6.0) / (2.0 * 22.0 * 22.0)))   # harbour bay
-	s -= 0.20 * exp(-((x + 20.0) * (x + 20.0) + (z - 78.0) * (z - 78.0)) / (2.0 * 13.0 * 13.0))                        # south cove
-	s -= 0.17 * exp(-((x + 72.0) * (x + 72.0) + (z + 66.0) * (z + 66.0)) / (2.0 * 10.0 * 10.0))                        # north inlet
-	s -= 0.16 * exp(-((x + 118.0) * (x + 118.0) + (z - 8.0) * (z - 8.0)) / (2.0 * 12.0 * 12.0))                        # west cove
-	s += 0.27 * exp(-((x - 30.0) * (x - 30.0) + (z + 64.0) * (z + 64.0)) / (2.0 * 10.0 * 10.0))                        # lighthouse headland
-	s += 0.12 * exp(-((x - 36.0) * (x - 36.0) + (z - 62.0) * (z - 62.0)) / (2.0 * 12.0 * 12.0))                        # south cape
-	s += 0.50 * exp(-((x - 92.0) * (x - 92.0) + (z + 58.0) * (z + 58.0)) / (2.0 * 6.0 * 6.0))                          # islet NE
-	s += 0.55 * exp(-((x + 128.0) * (x + 128.0) + (z - 66.0) * (z - 66.0)) / (2.0 * 7.0 * 7.0))                        # islet SW
+	s -= 0.20 * exp(-((x + 20.0) * (x + 20.0) + (z - 66.0) * (z - 66.0)) / (2.0 * 13.0 * 13.0))                        # south cove
+	s -= 0.18 * exp(-((x + 75.0) * (x + 75.0) + (z - 62.0) * (z - 62.0)) / (2.0 * 11.0 * 11.0))                        # second south cove
+	s -= 0.16 * exp(-((x - 74.0) * (x - 74.0) + (z + 42.0) * (z + 42.0)) / (2.0 * 10.0 * 10.0))                        # north-east cove
+	s += 0.20 * exp(-((x - 30.0) * (x - 30.0) + (z - 64.0) * (z - 64.0)) / (2.0 * 10.0 * 10.0))                        # lighthouse headland
+	s += 0.16 * exp(-((x - 74.0) * (x - 74.0) + (z - 40.0) * (z - 40.0)) / (2.0 * 10.0 * 10.0))                        # south-east cape
+	s += 0.42 * exp(-((x - 100.0) * (x - 100.0) + (z + 44.0) * (z + 44.0)) / (2.0 * 6.0 * 6.0))                        # islet east
+	s += 0.40 * exp(-((x + 30.0) * (x + 30.0) + (z - 92.0) * (z - 92.0)) / (2.0 * 6.0 * 6.0))                          # islet south
 	return s
 
 func f_top(x: float, z: float) -> float:
 	var s := coast_s(x, z)
-	var t: float = 4.0 + 50.0 * smooth(0.05, 0.5, s)
-	t += gauss(x, z, -100.0, -40.0, 20.0, 20.0) + gauss(x, z, -95.0, 38.0, 11.0, 18.0) + gauss(x, z, 40.0, 56.0, 7.0, 14.0)
-	t -= gauss(x, z, -50.0, -68.0, 12.0, 16.0)          # north side valley
-	t += 2.5 * ridge_noise(x, z) * smooth(0.1, 0.4, s)
-	var mouth: float = smooth(-12.0, 8.0, x) * (1.0 - smooth(12.0, 30.0, absf(z - 6.0)))   # the amphitheatre opens onto the harbour
-	t = lerpf(t, 3.0, mouth)
+	var t: float = 4.0 + 22.0 * smooth(0.05, 0.35, s)
+	t -= gauss(x, z, -50.0, -68.0, 10.0, 16.0)          # north side valley
+	t += 2.0 * ridge_noise(x, z) * smooth(0.1, 0.4, s)
 	t = maxf(t, 0.0)
 	var tt: float = t / 8.0
 	var fl: float = floorf(tt)
 	var terr: float = (fl + smooth(0.55, 1.0, tt - fl)) * 8.0
-	return lerpf(t, terr, smooth(0.07, 0.25, s))
+	t = lerpf(t, terr, smooth(0.07, 0.25, s))
+	# a massive range of steep peaks and ridges behind the city (west and north): the natural edge of the world
+	var land: float = smooth(0.08, 0.3, s)
+	var wall: float = maxf(smooth(-78.0, -112.0, x), 0.85 * smooth(-58.0, -92.0, z))
+	var crag: float = 1.0 + 0.16 * sin(x * 0.09 + z * 0.05) + 0.12 * sin(z * 0.13 - x * 0.07) + 0.08 * sin(x * 0.21 + z * 0.17)
+	var peaks := 0.0
+	for pk in [[-95.0, -10.0, 78.0, 30.0], [-100.0, -72.0, 62.0, 26.0], [-58.0, -94.0, 82.0, 26.0], [-18.0, -96.0, 55.0, 22.0], [-112.0, 50.0, 60.0, 26.0], [-135.0, -40.0, 92.0, 32.0], [28.0, -98.0, 40.0, 20.0], [-70.0, -40.0, 34.0, 18.0]]:
+		peaks = maxf(peaks, gauss(x, z, pk[0], pk[1], pk[2], pk[3]))
+	t += (peaks + 45.0 * wall * crag) * land
+	var mouth: float = smooth(-12.0, 8.0, x) * (1.0 - smooth(12.0, 30.0, absf(z - 6.0)))   # the amphitheatre opens onto the harbour
+	return lerpf(t, 3.0, mouth)
 
 func coast_h(x: float, z: float) -> float:
 	var s := coast_s(x, z)
@@ -145,7 +153,7 @@ func height(x: float, z: float) -> float:
 	# fade the map edges down to the surrounding meadow so there is no visible border
 	var e: float = maxf(smooth(Z1 - 30.0, Z1, absf(z)), smooth(X0 + 30.0, X0, x))
 	if concept == "f":
-		return lerpf(h, -2.5, maxf(e, smooth(X1 - 8.0, X1, x)))
+		return lerpf(h, -2.5, smooth(X1 - 8.0, X1, x))
 	return lerpf(h, -0.8, e)
 
 func _init() -> void:
@@ -193,7 +201,7 @@ func _views() -> Array:
 		"e":
 			return [[Vector3(100, 28, 6), Vector3(-20, 28, 0)], [Vector3(70, 95, 85), Vector3(-25, 18, 0)], [Vector3(30, 22, 3), Vector3(-45, 30, -2)], [Vector3(-30, 240, 1), Vector3(-30, 0, 0)]]
 		"f":
-			return [[Vector3(165, 80, 95), Vector3(-25, 8, -4)], [Vector3(112, 14, 38), Vector3(40, 6, 2)], [Vector3(-75, 52, 60), Vector3(40, 2, 0)], [Vector3(-200, 85, -125), Vector3(-30, 6, 15)], [Vector3(-30, 300, 1), Vector3(-30, 0, 0)]]
+			return [[Vector3(170, 70, 120), Vector3(-45, 22, -5)], [Vector3(112, 14, 38), Vector3(40, 6, 2)], [Vector3(-10, 45, 175), Vector3(-45, 24, 0)], [Vector3(120, 130, -125), Vector3(-70, 25, 0)], [Vector3(-30, 300, 1), Vector3(-30, 0, 0)]]
 		_:
 			return [[Vector3(110, 50, 70), Vector3(-25, 6, 0)], [Vector3(30, 14, 50), Vector3(-30, 9, 0)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
 
@@ -318,9 +326,9 @@ func _switch(a: Vector2, b: Vector2, amp: float, turns: float, w: float) -> Dict
 
 func _setup_coast_channels() -> void:
 	# the great river: a mountain lake in the north-west, down through the amphitheatre, out into the harbour
-	var river := [Vector2(-98, -29), Vector2(-82, -16), Vector2(-62, -7), Vector2(-42, 0), Vector2(-22, 4), Vector2(0, 5), Vector2(22, 3), Vector2(44, 6), Vector2(62, 6)]
+	var river := [Vector2(-66, -32), Vector2(-56, -20), Vector2(-44, -8), Vector2(-30, 0), Vector2(-14, 4), Vector2(0, 5), Vector2(22, 3), Vector2(44, 6), Vector2(62, 6)]
 	channels.append({"pts": _line(river), "w": 9.0, "depth": 1.8})
-	channels.append({"pts": _line([Vector2(-112, -34), Vector2(-100, -29)]), "w": 17.0, "depth": 2.5})            # head lake
+	channels.append({"pts": _line([Vector2(-76, -38), Vector2(-66, -32)]), "w": 17.0, "depth": 2.5})            # mountain lake
 	channels.append({"pts": _line([Vector2(-52, -78), Vector2(-46, -58), Vector2(-34, -38), Vector2(-20, -18), Vector2(-14, 2)]), "w": 5.0, "depth": 1.5})   # north tributary
 	channels.append({"pts": _line([Vector2(-72, 52), Vector2(-48, 38), Vector2(-28, 22), Vector2(-14, 8)]), "w": 4.0, "depth": 1.4})                         # south tributary
 	# roads
@@ -333,7 +341,7 @@ func _setup_coast_channels() -> void:
 		paths.append({"pts": _line([BOWL + Vector2(0, 0), tgt]), "w": 2.0})
 
 func _probe() -> void:
-	for pt in [Vector2(-8, 4), Vector2(-60, 4), Vector2(-100, -29), Vector2(46, 6), Vector2(60, 6), Vector2(30, -62), Vector2(-50, -62), Vector2(-20, -62), Vector2(-90, -62), Vector2(40, 56), Vector2(0, -40), Vector2(0, 45), Vector2(-60, -40), Vector2(-60, 45), Vector2(75, 6), Vector2(100, 0)]:
+	for pt in [Vector2(-8, 4), Vector2(30, 66), Vector2(30, 72), Vector2(-85, -20), Vector2(-140, 0), Vector2(-60, 4), Vector2(-100, -29), Vector2(46, 6), Vector2(60, 6), Vector2(30, -62), Vector2(-50, -62), Vector2(-20, -62), Vector2(-90, -62), Vector2(40, 56), Vector2(0, -40), Vector2(0, 45), Vector2(-60, -40), Vector2(-60, 45), Vector2(75, 6), Vector2(100, 0)]:
 		print("h", pt, " = ", snappedf(height(pt.x, pt.y), 0.1), "  s=", snappedf(coast_s(pt.x, pt.y), 0.01))
 	print("row z=-62: ")
 	var x := -110.0
@@ -435,7 +443,11 @@ func _terrain() -> void:
 					c = c.lerp(Color(0.12, 0.34, 0.38), smooth(-0.3, -2.4, h))
 				if absf(x - 46.0) < 11.0 and absf(z - 6.0) < 27.0 and h > 1.0 and h < 1.6:
 					c = Color(0.42, 0.4, 0.37)   # quay paving
-			c = c.lerp(Color(0.46, 0.39, 0.3), smooth(0.7, 1.4, slope))
+			if concept == "f":
+				c = c.lerp(Color(0.06, 0.2, 0.07), smooth(10.0, 26.0, h) * 0.9)
+				c = c.lerp(Color(0.46, 0.4, 0.32), smooth(1.5, 2.6, slope) * 0.85 + smooth(90.0, 125.0, h) * 0.6)
+			else:
+				c = c.lerp(Color(0.46, 0.39, 0.3), smooth(0.7, 1.4, slope))
 			cols[j * N + i] = c
 	for j in N - 1:
 		for i in N - 1:
@@ -540,8 +552,8 @@ func _aqueduct() -> void:
 		a = Vector3(-84.0, aq_level, -18.0)
 		b = Vector3(-30.0, aq_level, 22.0)
 	elif concept == "f":
-		a = Vector3(-66.0, 14.5, -63.0)
-		b = Vector3(-18.0, 14.5, -63.0)
+		a = Vector3(-45.0, 30.0, -63.0)
+		b = Vector3(32.0, 30.0, -63.0)
 	else:
 		a = Vector3(-110.0, aq_level, 0.0)
 		b = Vector3(-60.0, aq_level, 0.0)
@@ -767,7 +779,7 @@ func _gorge_city() -> void:
 			var jz := z + randf_range(-2.0, 2.0)
 			z += 5.0
 			var h := height(jx, jz)
-			if h < (4.5 if concept == "f" else 3.5) or absf(carve(jx, jz)) > 0.05 or _near_net(jx, jz, 2.2):
+			if h < (4.5 if concept == "f" else 3.5) or (concept == "f" and h > 46.0) or absf(carve(jx, jz)) > 0.05 or _near_net(jx, jz, 2.2):
 				continue
 			var sl: float = maxf(absf(height(jx + 3, jz) - h), absf(height(jx, jz + 3) - h)) / 3.0
 			if sl > 0.8 or randf() > 0.9:
@@ -985,7 +997,7 @@ func _harbour() -> void:
 		_box(Vector3(56.0, 6.0, cz + 2.2), Vector3(0.7, 12.0, 0.7), cm)
 		_box(Vector3(58.0, 12.0, cz), Vector3(14.0, 0.8, 5.0), cm)
 	# lighthouse on the north headland
-	var lh := Vector3(30.0, 0.0, -62.0)
+	var lh := Vector3(30.0, 0.0, 70.0)
 	var gh := maxf(height(lh.x, lh.z), 0.0)
 	for k in 4:
 		var seg := MeshInstance3D.new()
