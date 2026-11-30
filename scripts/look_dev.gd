@@ -461,6 +461,11 @@ void fragment() {
 	vec3 g_mid = vec3(0.45, 0.65, 0.17);
 	vec3 g_lite = vec3(0.52, 0.68, 0.2);
 	vec3 grass = mix(mix(g_dark, g_mid, clamp(s * 2.0, 0.0, 1.0)), g_lite, clamp(s * 2.0 - 1.0, 0.0, 1.0));
+	// the same soft patches as the grass, plus faint blade streaks so bare ground still reads as lawn
+	float pt = vnoise(p * 0.07 + 3.0) * 0.55 + vnoise(p * 0.23) * 0.3 + vnoise(p * 0.9) * 0.15;
+	grass *= mix(0.88, 1.1, pt);
+	vec2 q = vec2(p.x * 0.9 + p.y * 0.35, p.y * 0.7 - p.x * 0.2);
+	grass *= 0.93 + 0.14 * vnoise(vec2(q.x * 9.0, q.y * 1.2));
 	// warm flower/dry patches
 	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
 	grass = mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
@@ -780,9 +785,7 @@ var _hm_n := 0
 func _grass_focus() -> Vector3:
 	return cam.global_position
 
-const GRASS_SHADER := """
-shader_type spatial;
-render_mode cull_disabled, specular_disabled, diffuse_toon;
+const GRASS_COMMON := """
 uniform sampler2D hm : filter_nearest, repeat_disable;
 uniform vec2 hm_origin;
 uniform float hm_step = 1.0;
@@ -796,8 +799,6 @@ uniform float blade_w = 0.04;
 uniform float blade_h0 = 0.3;
 uniform float blade_h1 = 0.55;
 uniform int grid_n = 100;
-varying vec3 vcol;
-varying float vu;
 
 uint ihash(uint x) {
 	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
@@ -813,7 +814,7 @@ float H(ivec2 c) {
 	c = clamp(c, ivec2(0), ivec2(hm_n - 1));
 	return texelFetch(hm, c, 0).r;
 }
-// the same triangles the terrain mesh uses, so blades sit exactly on the ground
+// the same triangles the terrain mesh uses, so everything sits exactly on the ground
 float ground(vec2 p, out float inside, out float grad) {
 	vec2 f = (p - hm_origin) / hm_step;
 	float lim = float(hm_n) - 3.0;
@@ -827,8 +828,8 @@ float ground(vec2 p, out float inside, out float grad) {
 	float h;
 	if (t.x + t.y <= 1.0) h = ha + (hb - ha) * t.x + (hc - ha) * t.y;
 	else h = hd + (hc - hd) * (1.0 - t.x) + (hb - hd) * (1.0 - t.y);
-	float gx = (H(i0 + ivec2(1, 0)) - H(i0 + ivec2(-1, 0))) / (2.0 * hm_step);
-	float gz = (H(i0 + ivec2(0, 1)) - H(i0 + ivec2(0, -1))) / (2.0 * hm_step);
+	float gx = (hb - H(i0 + ivec2(-1, 0))) / (2.0 * hm_step);
+	float gz = (hc - H(i0 + ivec2(0, -1))) / (2.0 * hm_step);
 	grad = length(vec2(gx, gz));
 	return h;
 }
@@ -842,50 +843,120 @@ vec3 lawn(vec2 p) {
 	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
 	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
 }
+// big soft patches: thick lush areas next to thin, short, sparse ones
+float patchv(vec2 p) { return vnoise(p * 0.07 + 3.0) * 0.55 + vnoise(p * 0.23) * 0.3 + vnoise(p * 0.9) * 0.15; }
+float grass_mask(float inside, float h, float grad) {
+	float slope = 1.0 - 1.0 / sqrt(1.0 + grad * grad);
+	return inside * smoothstep(0.1, 0.6, h) * (1.0 - smoothstep(0.2, 0.34, slope));
+}
+"""
+
+const GRASS_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GRASS_COMMON + """
+varying vec3 vcol;
 void vertex() {
 	uint id = uint(INSTANCE_ID);
 	uint gn = uint(grid_n);
 	vec2 cell = vec2(float(id % gn), float(id / gn));
-	vec2 jit = vec2(rnd(id * 5u), rnd(id * 5u + 1u));
+	vec2 jit = vec2(rnd(id * 6u), rnd(id * 6u + 1u));
 	vec2 tile = (cell + jit) / float(grid_n) * wrap_size;
 	// each blade lives on a tile that wraps around the camera, so the field follows you
 	vec2 rel = fract((tile - cam_pos.xz) / wrap_size) * wrap_size - wrap_size * 0.5;
 	vec2 wxz = cam_pos.xz + rel;
 	float d = length(rel);
-	// every blade has its own random rank: as you get further out, blades drop out one by one
-	float r = rnd(id * 5u + 2u);
-	float keep = 1.0 - smoothstep(cull_start, cull_end, d);
+	float pt = patchv(wxz);
+	float dens = mix(0.15, 1.0, smoothstep(0.3, 0.52, pt));
+	// every blade has its own random rank: further out and in thin patches, blades drop out one by one
+	float r = rnd(id * 6u + 2u);
+	float keep = (1.0 - smoothstep(cull_start, cull_end, d)) * dens;
 	float vis = clamp((keep - r) * 6.0, 0.0, 1.0);
 	float inside; float grad;
 	float h = ground(wxz, inside, grad);
-	float slope = 1.0 - 1.0 / sqrt(1.0 + grad * grad);
-	float mask = inside * smoothstep(0.1, 0.6, h) * (1.0 - smoothstep(0.2, 0.34, slope));
-	float size = vis * mask;
-	float hh = mix(blade_h0, blade_h1, rnd(id * 5u + 3u)) * size;
-	float ang = rnd(id * 5u + 4u) * 6.2831853;
+	float size = vis * grass_mask(inside, h, grad);
+	// short lawn in some places, long grass in others, and a few tall tufts everywhere
+	float hmul = mix(0.55, 1.4, smoothstep(0.3, 0.75, vnoise(wxz * 0.11 + 9.0)));
+	float tall = step(0.88, rnd(id * 6u + 5u));
+	float hh = mix(blade_h0, blade_h1, rnd(id * 6u + 3u)) * hmul * (1.0 + tall * 1.3) * size;
+	float ang = rnd(id * 6u + 4u) * 6.2831853;
 	vec2 dir = vec2(cos(ang), sin(ang));
 	float u = UV.y;
-	float lat = VERTEX.x * blade_w * min(size * 4.0, 1.0);
-	vec2 off = (vec2(rnd(id * 5u + 4u) - 0.5, rnd(id * 5u + 3u) - 0.5)) * 0.5;
-	// wind rolls across the field in waves
-	vec2 wp2 = wxz;
-	float wv = sin(wp2.x * 0.21 + wp2.y * 0.12 + TIME * 1.3) + 0.5 * sin(wp2.x * 0.55 - wp2.y * 0.31 + TIME * 2.1);
+	float lat = VERTEX.x * blade_w * (1.0 + tall * 0.5) * min(size * 4.0, 1.0);
+	vec2 off = vec2(rnd(id * 6u + 4u) - 0.5, rnd(id * 6u + 3u) - 0.5) * 0.5;
+	// wind rolls across the field in long waves with finer flutter on top
+	float wv = sin(wxz.x * 0.21 + wxz.y * 0.12 + TIME * 1.3) + 0.5 * sin(wxz.x * 0.55 - wxz.y * 0.31 + TIME * 2.1);
+	wv += 0.35 * sin(wxz.x * 1.9 + wxz.y * 1.3 + TIME * 3.4 + r * 6.0);
 	off += vec2(0.8, 0.45) * wv * 0.22;
 	// bend away from the player's feet
 	vec2 away = wxz - focus.xz;
 	float pd = length(away);
-	float push = (1.0 - smoothstep(0.0, 1.5, pd)) * step(abs(focus.y - h), 2.5);
-	off += away / max(pd, 0.05) * push * 0.7;
+	float push = (1.0 - smoothstep(0.0, 1.6, pd)) * step(abs(focus.y - h), 2.5);
+	off += away / max(pd, 0.05) * push * 0.8;
 	float bend = u * u * hh;
-	vec3 lp = vec3(dir.x * lat + off.x * bend, u * hh * (1.0 - push * 0.45), dir.y * lat + off.y * bend);
+	vec3 lp = vec3(dir.x * lat + off.x * bend, u * hh * (1.0 - push * 0.5), dir.y * lat + off.y * bend);
 	VERTEX = vec3(wxz.x, h - 0.02, wxz.y) + lp;
 	NORMAL = vec3(0.0, 1.0, 0.0);
-	vec3 g = lawn(wxz) * (0.92 + 0.16 * rnd(id * 5u + 2u));
-	vcol = g * mix(0.6, 1.12, pow(u, 1.2)) + vec3(0.1, 0.11, 0.0) * u * u;
-	vu = u;
+	// blades start in exactly the ground colour and brighten toward the tip, so the grass melts into the ground
+	vec3 g = lawn(wxz) * mix(0.88, 1.1, pt);
+	vec3 tip = g * 1.1 + vec3(0.03, 0.04, 0.0) + vec3(0.08, 0.05, 0.0) * tall;
+	vcol = mix(g * 0.92, tip, smoothstep(0.0, 1.0, u)) * 0.86 * (0.94 + 0.12 * rnd(id * 6u + 2u));
 }
 void fragment() {
 	ALBEDO = vcol;
+	ROUGHNESS = 1.0;
+}
+"""
+
+## clover leaves, tiny white puffs and little yellow flowers scattered in clusters
+const FLORA_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GRASS_COMMON + """
+uniform float flora_scale = 1.0;
+varying vec3 vcol;
+void vertex() {
+	uint id = uint(INSTANCE_ID);
+	uint gn = uint(grid_n);
+	vec2 cell = vec2(float(id % gn), float(id / gn));
+	vec2 jit = vec2(rnd(id * 6u), rnd(id * 6u + 1u));
+	vec2 tile = (cell + jit) / float(grid_n) * wrap_size;
+	vec2 rel = fract((tile - cam_pos.xz) / wrap_size) * wrap_size - wrap_size * 0.5;
+	vec2 wxz = cam_pos.xz + rel;
+	float d = length(rel);
+	float cluster = smoothstep(0.42, 0.72, vnoise(wxz * 0.16 + 21.0) * 0.7 + vnoise(wxz * 0.7) * 0.3);
+	float r = rnd(id * 6u + 2u);
+	float keep = (1.0 - smoothstep(cull_start, cull_end, d)) * cluster;
+	float vis = clamp((keep - r) * 8.0, 0.0, 1.0);
+	float inside; float grad;
+	float h = ground(wxz, inside, grad);
+	float size = vis * grass_mask(inside, h, grad);
+	float kind = rnd(id * 6u + 3u);
+	bool is_clover = kind < 0.45;
+	// COLOR.r: 0 = flower head, 1 = clover leaves
+	bool wrong = is_clover != (COLOR.r > 0.5);
+	size *= wrong ? 0.0 : 1.0;
+	float ang = rnd(id * 6u + 4u) * 6.2831853;
+	float ca = cos(ang); float sa = sin(ang);
+	float sc = flora_scale * mix(0.8, 1.25, rnd(id * 6u + 5u)) * size;
+	vec3 local = VERTEX * sc;
+	vec2 rot = vec2(local.x * ca - local.z * sa, local.x * sa + local.z * ca);
+	float stem = is_clover ? 0.05 : mix(0.14, 0.3, rnd(id * 6u + 5u)) * flora_scale;
+	float wv = sin(wxz.x * 0.4 + wxz.y * 0.25 + TIME * 1.6 + r * 6.0);
+	vec2 sway = vec2(0.8, 0.45) * wv * 0.03 * (is_clover ? 0.0 : stem * 3.0);
+	// flower heads tilt a little so they face the sky and the camera
+	float tilt = is_clover ? 0.0 : 0.35 * (rnd(id * 6u + 1u) - 0.3);
+	float lift = local.x * tilt * 0.5;
+	VERTEX = vec3(wxz.x + sway.x + rot.x, h + stem * (size > 0.0 ? 1.0 : 0.0) + lift - 0.01, wxz.y + sway.y + rot.y);
+	NORMAL = vec3(0.0, 1.0, 0.0);
+	vec3 g = lawn(wxz);
+	if (is_clover) {
+		vcol = g * (1.3 + 0.2 * COLOR.g) + vec3(0.04, 0.07, 0.0);
+	} else {
+		vec3 petal; vec3 mid;
+		if (kind < 0.7) { petal = vec3(0.97, 0.96, 0.9); mid = vec3(0.95, 0.85, 0.5); }
+		else if (kind < 0.93) { petal = vec3(1.0, 0.82, 0.16); mid = vec3(0.95, 0.55, 0.1); }
+		else { petal = vec3(0.98, 0.7, 0.78); mid = vec3(0.95, 0.85, 0.5); }
+		vcol = mix(mid, petal, smoothstep(0.15, 0.5, COLOR.g));
+	}
+}
+void fragment() {
+	ALBEDO = vcol;
+	EMISSION = vcol * 0.18;
 	ROUGHNESS = 1.0;
 }
 """
@@ -934,12 +1005,83 @@ func _grass_layer(rng: RandomNumberGenerator, wrap: float, grid_n: int, c0: floa
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
+func _flora_layer(wrap: float, grid_n: int, c0: float, c1: float, scale: float) -> void:
+	# one mesh holding both looks: a small flower disc (COLOR.r = 0) and three clover leaves (COLOR.r = 1)
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var segs := 8
+	var c := verts.size()
+	verts.append(Vector3.ZERO)
+	cols.append(Color(0, 0, 0, 1))
+	for k in segs:
+		var a := k * TAU / segs
+		verts.append(Vector3(cos(a), 0, sin(a)) * 0.045)
+		cols.append(Color(0, 1, 0, 1))
+	for k in segs:
+		idx.append_array([c, c + 1 + k, c + 1 + (k + 1) % segs])
+	for lobe in 3:
+		var la := lobe * TAU / 3.0 + 0.4
+		var centre := Vector3(cos(la), 0, sin(la)) * 0.05
+		var c2 := verts.size()
+		verts.append(centre)
+		cols.append(Color(1, 0, 0, 1))
+		for k in 6:
+			var a := k * TAU / 6.0
+			verts.append(centre + Vector3(cos(a), 0, sin(a)) * 0.045)
+			cols.append(Color(1, 1, 0, 1))
+		for k in 6:
+			idx.append_array([c2, c2 + 1 + k, c2 + 1 + (k + 1) % 6])
+	var normals := PackedVector3Array()
+	for v in verts:
+		normals.append(Vector3.UP)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var count := grid_n * grid_n
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = count
+	var buf := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])
+	while buf.size() < count * 12:
+		buf.append_array(buf)
+	buf.resize(count * 12)
+	mm.buffer = buf
+	mm.custom_aabb = AABB(Vector3(-4000, -500, -4000), Vector3(8000, 3000, 8000))
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = FLORA_SHADER
+	mat.shader = sh
+	mat.set_shader_parameter("hm", _hm_tex)
+	mat.set_shader_parameter("hm_origin", _hm_origin)
+	mat.set_shader_parameter("hm_step", _hm_step)
+	mat.set_shader_parameter("hm_n", _hm_n)
+	mat.set_shader_parameter("wrap_size", wrap)
+	mat.set_shader_parameter("grid_n", grid_n)
+	mat.set_shader_parameter("cull_start", c0)
+	mat.set_shader_parameter("cull_end", c1)
+	mat.set_shader_parameter("flora_scale", scale)
+	_grass_mats.append(mat)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
 ## Breath-of-the-Wild style field: very dense around you, thinning with distance as individual
 ## blades drop out one by one. Three nested rings so the far lawn is sparse tufts.
 func _grass_blades(rng: RandomNumberGenerator) -> void:
-	_grass_layer(rng, 40.0, 340, 9.0, 18.0, 0.032, 0.26, 0.5)
-	_grass_layer(rng, 110.0, 280, 24.0, 50.0, 0.055, 0.4, 0.75)
-	_grass_layer(rng, 300.0, 200, 60.0, 130.0, 0.11, 0.8, 1.3)
+	_grass_layer(rng, 40.0, 340, 9.0, 18.0, 0.03, 0.2, 0.4)
+	_grass_layer(rng, 110.0, 280, 24.0, 50.0, 0.055, 0.35, 0.6)
+	_grass_layer(rng, 300.0, 200, 60.0, 130.0, 0.11, 0.7, 1.1)
+	_flora_layer(36.0, 190, 7.0, 20.0, 0.6)
+	_flora_layer(100.0, 130, 18.0, 55.0, 1.4)
 
 func _update_grass() -> void:
 	if _grass_mats.is_empty() or cam == null:
