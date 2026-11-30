@@ -964,36 +964,155 @@ def skywalk_piece(length, name):
 # Interior furniture
 # --------------------------------------------------------------------------
 LIGHTS = []
+OPEN = {}   # (floor, i, j, side) -> list of (u0, u1, v0) openings, filled while the walls are laid out
+
+def reg(f, i, j, side, holes):
+    OPEN.setdefault((f, i, j, side), []).extend((h["u0"], h["u1"], h["v0"]) for h in holes)
 
 def face(dx, dy):
+    """Yaw that points a model's front (+Z in Godot) along the Blender direction (dx, dy)."""
     return math.atan2(-dx, dy)
 
-def room_furnish(cx, cy, z, kind, corner=(1, 1)):
-    """Real Poly Haven furniture in one corner of the room (doors and stairs stay clear)."""
-    sx, sy = corner
-    bx, by = cx + sx * 1.1, cy + sy * 1.1
-    f = face(-sx, -sy)          # facing the room centre
-    f_x = face(-sx, 0)
-    if kind == "bed":
-        prop("vintage_day_bed", (bx, by, z), 0.85, f_x)
-        prop("side_table_01", (bx, by - sy * 1.3, z), 0.5, f)
-        prop("desk_lamp_arm_01", (bx, by - sy * 1.3, z + 0.5), 0.35, f)
-    elif kind == "lounge":
-        prop("Sofa_01", (bx, by, z), 0.8, f_x)
-        prop("modern_coffee_table_01", (bx - sx * 1.5, by, z), 0.4, f_x)
-        prop("modern_arm_chair_01", (bx - sx * 1.2, by - sy * 1.5, z), 0.85, f)
+def prop_f(model, pos, h, yaw):
+    """prop() for models whose front is -Z in their own frame."""
+    prop(model, pos, h, yaw + math.pi)
+
+# model sizes (x, y, z in the model's own frame); fronts: Sofa/day bed/chair +Z, arm chair -X
+DIMS = {
+    "Sofa_01": (1.571, 0.797, 0.658), "modern_arm_chair_01": (0.820, 1.023, 0.987),
+    "vintage_day_bed": (1.973, 1.127, 0.855), "painted_wooden_chair_01": (0.432, 0.956, 0.540),
+    "WoodenTable_01": (1.800, 0.549, 0.657), "dining_table": (2.256, 0.877, 1.390),
+    "modern_coffee_table_01": (0.6, 0.39, 1.202), "side_table_01": (0.55, 0.551, 0.45),
+}
+NORMAL = {"n": (0, 1), "s": (0, -1), "e": (1, 0), "w": (-1, 0)}
+
+def fp(model, h):
+    sx, sy, sz = DIMS[model]
+    k = h / sy
+    return sx * k, sz * k
+
+class Room:
+    """Places furniture inside one 4x4 room without blocking doors, and with every piece
+    standing against a wall or facing the thing it is used with."""
+    LIM = 1.85
+
+    def __init__(self, f, i, j):
+        self.f, self.i, self.j = f, i, j
+        self.cx, self.cy = cc(i, j)
+        self.z = f * H
+        self.rects = []
+        for side, (nx, ny) in NORMAL.items():
+            for (u0, u1, v0) in OPEN.get((f, i, j, side), []):
+                if v0 > 0.5:
+                    continue
+                depth = 1.0 if v0 < 0.1 else 0.45
+                self.rects.append(self.wall_rect(side, (u0 + u1) / 2, (u1 - u0) + 0.5, depth, edge=True))
+
+    def wall_rect(self, side, u, w, d, edge=False, gap=0.03):
+        nx, ny = NORMAL[side]
+        c = self.LIM - d / 2 - (0.0 if edge else gap)
+        if side in ("n", "s"):
+            x, y, ex, ey = u, ny * c, w, d
+        else:
+            x, y, ex, ey = nx * c, u, d, w
+        return (x - ex / 2, x + ex / 2, y - ey / 2, y + ey / 2)
+
+    def free(self, r, margin=0.05):
+        if r[0] < -self.LIM or r[1] > self.LIM or r[2] < -self.LIM or r[3] > self.LIM:
+            return False
+        for q in self.rects:
+            if r[0] < q[1] + margin and r[1] > q[0] - margin and r[2] < q[3] + margin and r[3] > q[2] - margin:
+                return False
+        return True
+
+    def put(self, model, h, r, yaw, up=0.0):
+        self.rects.append(r)
+        x, y = self.cx + (r[0] + r[1]) / 2, self.cy + (r[2] + r[3]) / 2
+        prop(model, (x, y, self.z + up), h, yaw)
+        return x, y
+
+    def on_wall(self, model, h, sides, us, depth_axis="z", yaw_fix=None):
+        """Back against a wall, front toward the room. Returns (side, u, rect) or None."""
+        w0, d0 = fp(model, h)
+        if model == "modern_arm_chair_01":
+            w, d = d0, w0
+        else:
+            w, d = w0, d0
+        for side in sides:
+            nx, ny = NORMAL[side]
+            for u in us:
+                r = self.wall_rect(side, u, w, d)
+                if self.free(r):
+                    if model == "modern_arm_chair_01":
+                        yaw = math.atan2(-ny, -nx)
+                    else:
+                        yaw = face(-nx, -ny) + math.pi
+                    self.put(model, h, r, yaw)
+                    return side, u, r, w, d
+        return None
+
+def room_furnish(f, i, j, kind, sides=("w", "s", "e", "n")):
+    R = Room(f, i, j)
+    us = (-1.0, 1.0, 0.0, -0.6, 0.6)
+    others = [sd for sd in ("n", "s", "e", "w")]
+    if kind == "lounge":
+        got = R.on_wall("Sofa_01", 0.8, sides, us)
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            ctd = fp("modern_coffee_table_01", 0.4)
+            tab = R.wall_rect(side, u, ctd[1], ctd[0])
+            dx, dy = -nx * (d + 0.4), -ny * (d + 0.4)
+            tab = (tab[0] + dx, tab[1] + dx, tab[2] + dy, tab[3] + dy)
+            if R.free(tab):
+                R.put("modern_coffee_table_01", 0.4, tab, face(-nx, -ny) + math.pi / 2)
+        perp = [sd for sd in others if got is None or sd != got[0]]
+        R.on_wall("modern_arm_chair_01", 0.85, perp, (-1.0, 1.0, 0.0))
+    elif kind == "bed":
+        got = R.on_wall("vintage_day_bed", 0.85, sides, us)
+        if got:
+            side, u, r, w, d = got
+            for du in (w / 2 + 0.4, -(w / 2 + 0.4)):
+                st = R.wall_rect(side, u + du, 0.5, 0.45)
+                if R.free(st):
+                    x, y = R.put("side_table_01", 0.5, st, face(*[-v for v in NORMAL[side]]))
+                    prop("desk_lamp_arm_01", (x, y, R.z + 0.5), 0.4, face(*[-v for v in NORMAL[side]]))
+                    break
     elif kind == "kitchen":
-        prop("dining_table", (bx - sx * 0.3, by, z), 0.78, 0.0)
-        prop("painted_wooden_chair_01", (bx - sx * 0.3, by + 0.9, z), 0.9, math.pi)
-        prop("painted_wooden_chair_01", (bx - sx * 0.3, by - 0.9, z), 0.9, 0.0)
-        prop("brass_pot_01", (bx - sx * 0.3, by, z + 0.78), 0.2)
+        # table against a wall (long side), chairs on the open side facing it
+        got = R.on_wall("dining_table", 0.72, ("n", "s", "w", "e"), (0.0, -0.4, 0.4, -0.8, 0.8))
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            cw, cd = fp("painted_wooden_chair_01", 0.9)
+            for du in (-0.5, 0.5):
+                c = R.wall_rect(side, u + du, cw, cd)
+                dx, dy = -nx * (d + 0.0), -ny * (d + 0.0)
+                c = (c[0] + dx, c[1] + dx, c[2] + dy, c[3] + dy)
+                if R.free(c, margin=0.0):
+                    R.put("painted_wooden_chair_01", 0.9, c, face(nx, ny) + math.pi)   # faces the table (toward the wall)
+            x, y = R.cx + (r[0] + r[1]) / 2, R.cy + (r[2] + r[3]) / 2
+            prop("brass_pot_01", (x, y, R.z + 0.72), 0.2, 0.0)
     elif kind == "study":
-        prop("WoodenTable_01", (bx, by, z), 0.75, f_x)
-        prop("painted_wooden_chair_01", (bx - sx * 0.9, by, z), 0.9, face(sx, 0))
-        prop("desk_lamp_arm_01", (bx, by, z + 0.75), 0.4, f_x)
-    prop("planter_pot_clay", (cx - sx * 1.5, cy - sy * 1.5, z), 0.45)
-    D.cyl((cx, cy, z + H - SLAB - 0.05), 0.25, 0.08, "glow", 12)
-    LIGHTS.append((cx, cy, z + H - SLAB - 0.3))
+        got = R.on_wall("WoodenTable_01", 0.6, sides, us)
+        if got:
+            side, u, r, w, d = got
+            nx, ny = NORMAL[side]
+            cw, cd = fp("painted_wooden_chair_01", 0.9)
+            ch = R.wall_rect(side, u, cw, cd)
+            ch = (ch[0] - nx * (d + 0.05), ch[1] - nx * (d + 0.05), ch[2] - ny * (d + 0.05), ch[3] - ny * (d + 0.05))
+            if R.free(ch):
+                R.put("painted_wooden_chair_01", 0.9, ch, face(nx, ny) + math.pi)   # faces the desk (toward the wall)
+            prop("desk_lamp_arm_01", (R.cx + (r[0] + r[1]) / 2 + (0.5 if side in ("n", "s") else 0) * 0, R.cy + (r[2] + r[3]) / 2, R.z + 0.6), 0.4, face(-nx, -ny))
+    # a pot in a free corner
+    for (sx, sy) in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
+        x0, x1 = (1.35, 1.85) if sx > 0 else (-1.85, -1.35)
+        y0, y1 = (1.35, 1.85) if sy > 0 else (-1.85, -1.35)
+        if R.free((x0, x1, y0, y1)):
+            R.put("planter_pot_clay", 0.45, (x0, x1, y0, y1), 0.0)
+            break
+    D.cyl((R.cx, R.cy, R.z + H - SLAB - 0.05), 0.25, 0.08, "glow", 12)
+    LIGHTS.append((R.cx, R.cy, R.z + H - SLAB - 0.3))
 
 # --------------------------------------------------------------------------
 # Assembly: one layered building
@@ -1044,7 +1163,7 @@ def build_layered(rng_seed=3):
     global RNG
     RNG = random.Random(rng_seed)
     new_scene()
-    RAMPS.clear()
+    RAMPS.clear(); OPEN.clear(); LIGHTS.clear()
     ov = exterior_override()
     # --- floor slabs -------------------------------------------------------------
     for (i, j) in FLOORS[0]:
@@ -1078,6 +1197,8 @@ def build_layered(rng_seed=3):
                         key = (f, (i, j), (ni, nj))
                         u = PART.get(key, 0.0)
                         holes = [door(u)] if u is not None else []
+                        reg(f, i, j, side, holes)
+                        reg(f, ni, nj, {"n": "s", "s": "n", "e": "w", "w": "e"}[side], holes)
                         wall(wx, wy, axis, z0, hgt, holes, outv, exterior=False, door_leaf=False)
                     continue
                 if f == 2 and (ni, nj) == POD:
@@ -1086,6 +1207,7 @@ def build_layered(rng_seed=3):
                     holes = ov.get((f, i, j, side))
                     if holes is None:
                         holes = [win(-1.0, 1.2), win(1.0, 1.2)]
+                reg(f, i, j, side, holes)
                 wall(wx, wy, axis, z0, hgt, holes, outv, exterior=True)
     # --- pod (dome room) on floor 2 over cell (1,0), door opening north to the terrace ---------
     px, py = cc(*POD)
@@ -1163,15 +1285,14 @@ def build_layered(rng_seed=3):
     pot(ex - 1.5, ey + CELL / 2 + 0.5, 0.0, 0.3, 0.5)
     window_planters(2)
     # --- interiors ----------------------------------------------------------------------------------
-    room_furnish(*cc(0, 1), 0.0, "lounge", (-1, 1))
-    room_furnish(*cc(0, 0), 0.0, "kitchen", (-1, -1))
-    room_furnish(*cc(1, 0), 0.0, "study", (1, -1))
-    room_furnish(*cc(2, 0), 0.0, "lounge", (1, -1))
-    room_furnish(*cc(2, 1), 0.0, "bed", (1, 1))
-    room_furnish(*cc(0, 1), H, "bed", (-1, 1))
-    room_furnish(*cc(1, 0), H, "lounge", (1, -1))
-    room_furnish(*cc(0, 1), 2 * H, "study", (-1, 1))
-    room_furnish(*cc(0, 0), 2 * H, "bed", (-1, -1))
+    OPEN_ROOMS = [
+        (0, 0, 1, "lounge", ("w", "n", "s", "e")), (0, 0, 0, "kitchen", ()), (0, 1, 0, "study", ("s", "w", "e")),
+        (0, 2, 0, "lounge", ("e", "s", "n", "w")), (0, 2, 1, "bed", ("n", "e", "s", "w")),
+        (1, 0, 1, "bed", ("w", "n", "s", "e")), (1, 1, 0, "lounge", ("s", "w", "e", "n")),
+        (2, 0, 1, "study", ("w", "n", "s", "e")),
+    ]
+    for (f_, i_, j_, k_, sd_) in OPEN_ROOMS:
+        room_furnish(f_, i_, j_, k_, sd_)
 
 def finish(name="layered_a", bevel=True):
     root = bpy.data.objects.new(name, None)
