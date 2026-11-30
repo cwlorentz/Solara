@@ -652,8 +652,8 @@ def prop(kind, pos, height, rot=None):
     PROPS.append((kind, pos, height, rot))
 
 def window_planters(every=2):
-    """Planter boxes hanging outside some windows: a real wooden box (Poly Haven) on two brackets,
-    with ferns and trailing flowers."""
+    """Small planter boxes hanging under upper-floor windows (a real wooden box from Poly Haven on
+    two brackets, with a fern and trailing flowers). Ground-floor windows get a shrub along the wall."""
     n = 0
     for r in WIN_RECTS:
         if r["kind"] != "win" or r["z0"] < 0.5:
@@ -665,19 +665,35 @@ def window_planters(every=2):
         uc = (r["u0"] + r["u1"]) / 2
         w = r["u1"] - r["u0"]
         o = r["out"]
-        off = WALL / 2 + 0.3
-        zb = r["z0"] - 0.55
-        if r["axis"] == "x":
-            c = (uc, r["plane"] + o * off); rot = 0.0
-            for sgn in (-1, 1):
-                D.box((uc + sgn * (w / 2 - 0.12), r["plane"] + o * (WALL / 2 + 0.15), zb - 0.02), (0.04, 0.3, 0.04), "metal")
-        else:
-            c = (r["plane"] + o * off, uc); rot = math.pi / 2
-            for sgn in (-1, 1):
-                D.box((r["plane"] + o * (WALL / 2 + 0.15), uc + sgn * (w / 2 - 0.12), zb - 0.02), (0.3, 0.04, 0.04), "metal")
-        prop("planter_box_01", (c[0], c[1], zb), 0.42 * (w / 0.9) * 0.9 , rot)
-        prop("fern_02", (c[0], c[1], zb + 0.3), 0.3, rot)
-        prop("periwinkle_plant", (c[0] + o * 0.0 + (0.2 if r["axis"] == "y" else 0) , c[1] + (0.2 if r["axis"] == "x" else 0), zb + 0.12), 0.3, rot)
+        ground = r["z0"] < H - 0.3
+        if ground:
+            off = WALL / 2 + 0.35
+            c = (uc, r["plane"] + o * off) if r["axis"] == "x" else (r["plane"] + o * off, uc)
+            rot = 0.0 if r["axis"] == "x" else math.pi / 2
+            for k, part in enumerate(("a", "c", "b")):
+                du = (-0.55, 0.55, 0.0)[k]
+                cc_ = (c[0] + du, c[1]) if r["axis"] == "x" else (c[0], c[1] + du)
+                prop("shrub_02--" + part, (cc_[0], cc_[1], 0.0), SHRUB_H * (1.0 - 0.12 * k), rot)
+            prop("fern_02", (c[0], c[1], 0.0), 0.16, rot)
+            continue
+        off = WALL / 2 + 0.2
+        zb = r["z0"] - 0.4
+        cnt = max(1, int(round(w / 1.3)))
+        for k in range(cnt):
+            uk = uc + (k - (cnt - 1) / 2) * 0.75 if cnt > 1 else uc
+            if r["axis"] == "x":
+                c = (uk, r["plane"] + o * off); rot = 0.0
+                for sgn in (-1, 1):
+                    D.box((uk + sgn * 0.22, r["plane"] + o * (WALL / 2 + 0.1), zb - 0.02), (0.03, 0.2, 0.03), "metal")
+            else:
+                c = (r["plane"] + o * off, uk); rot = math.pi / 2
+                for sgn in (-1, 1):
+                    D.box((r["plane"] + o * (WALL / 2 + 0.1), uk + sgn * 0.22, zb - 0.02), (0.2, 0.03, 0.03), "metal")
+            prop("planter_box_01", (c[0], c[1], zb), 0.25, rot)
+            prop("fern_02", (c[0], c[1], zb + 0.2), 0.12, rot)
+            prop("periwinkle_plant", (c[0] + (0.12 if r["axis"] == "y" else 0), c[1] + (0.12 if r["axis"] == "x" else 0), zb + 0.1), 0.15, rot)
+
+SHRUB_H = 1.7
 
 def garden_pond(cx, cy, rx=1.7, ry=1.2, seed=5):
     """A natural garden pond: a low earth bank around an irregular, kidney-shaped pool, real boulders
