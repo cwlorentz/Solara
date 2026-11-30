@@ -23,11 +23,11 @@ uniform vec3 absorb = vec3(0.55, 0.16, 0.09);                      // per metre:
 uniform vec3 foam_col : source_color = vec3(0.95, 0.98, 0.96);
 uniform vec3 sky_col : source_color = vec3(0.6, 0.78, 0.95);
 uniform float glint = 1.0;
-uniform float wave_strength = 0.1;      // ripple detail: 0.1 = glassy, 0.9 = breezy
+uniform float wave_strength = 0.5;      // ripple detail: 0.1 = glassy, 0.9 = breezy
 uniform float foam_width = 0.7;
 uniform float refraction = 0.06;
-uniform float parallax = 0.1;       // how deep the ripple troughs look (metres of apparent depth)
-uniform float wave_height_scale = 0.07; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
+uniform float parallax = 0.2;       // how deep the ripple troughs look (metres of apparent depth)
+uniform float wave_height_scale = 0.35; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
