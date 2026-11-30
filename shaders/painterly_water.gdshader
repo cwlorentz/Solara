@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode depth_draw_always, cull_back, specular_disabled;
+render_mode depth_draw_always, cull_disabled, specular_disabled;
 // Realistic water with a painterly finish (the painterly filter does the brush work on top).
 //  - smooth wave normals from two scrolling seamless normal maps plus a few long swells
 //  - planar reflection of the real scenery (mirror camera), strength by Fresnel
@@ -13,21 +13,23 @@ uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linea
 uniform sampler2D normal_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_b : filter_linear_mipmap, repeat_enable;
 uniform sampler2D height_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D height_b : filter_linear_mipmap, repeat_enable;   // fine ripples, same noise as normal_b
+uniform float ripple_height = 1.0;   // real height of the small ripples near the camera
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D reflect_tex : filter_linear, repeat_disable;
 uniform float use_reflection = 1.0;
 
 uniform vec3 scatter_col : source_color = vec3(0.02, 0.26, 0.3);   // light scattered back from deep water
 uniform vec3 shallow_tint : source_color = vec3(0.5, 0.78, 0.7);
-uniform vec3 absorb = vec3(0.55, 0.16, 0.09);                      // per metre: red, green, blue
+uniform vec3 absorb = vec3(0.42, 0.11, 0.06);                      // per metre: red, green, blue
 uniform vec3 foam_col : source_color = vec3(0.95, 0.98, 0.96);
 uniform vec3 sky_col : source_color = vec3(0.6, 0.78, 0.95);
 uniform float glint = 1.0;
-uniform float wave_strength = 0.5;      // ripple detail: 0.1 = glassy, 0.9 = breezy
+uniform float wave_strength = 0.75;      // ripple detail: 0.1 = glassy, 0.9 = breezy
 uniform float foam_width = 0.7;
-uniform float refraction = 0.06;
-uniform float parallax = 0.2;       // how deep the ripple troughs look (metres of apparent depth)
-uniform float wave_height_scale = 0.35; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
+uniform float refraction = 0.1;
+uniform float parallax = 0.4;       // how deep the ripple troughs look (metres of apparent depth)
+uniform float wave_height_scale = 0.55; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
@@ -55,6 +57,15 @@ void vertex() {
 	// real wave geometry; calmer toward the horizon where the mesh is coarse
 	float far_fade = 1.0 / (1.0 + length(VERTEX.xz) / 260.0);
 	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade;
+	// the small ripples are real geometry close to the camera (so they show up when you swim or kneel at the
+	// water), and fade back to the painted normal-map look in the distance
+	float near_r = 1.0 - smoothstep(8.0, 40.0, length(wpos.xz - CAMERA_POSITION_WORLD.xz));
+	if (near_r > 0.0) {
+		vec2 fl = flow * TIME;
+		float ra = textureLod(height_tex, wpos.xz * 0.035 + vec2(TIME * 0.006, TIME * 0.004) - fl * 0.035, 0.0).r - 0.5;
+		float rb = textureLod(height_b, wpos.xz * 0.11 + vec2(-TIME * 0.009, TIME * 0.007) - fl * 0.11, 0.0).r - 0.5;
+		VERTEX.y += (ra * 0.22 + rb * 0.14) * wave_strength * ripple_height * near_r;
+	}
 }
 
 void fragment() {
@@ -77,6 +88,12 @@ void fragment() {
 	vec2 grad = (na.xy * 0.55 + nb.xy * 0.28 + nc.xy * 0.07 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t) * wave_height_scale;
 	vec3 n_w = normalize(vec3(-grad.x, 1.0, -grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
+
+	// --- seen from underneath: a bright window of sky straight up, and a dark mirror beyond it
+	float cosu = clamp(-dot(n_v, normalize(VIEW)), 0.0, 1.0);
+	float uwin = smoothstep(0.5, 0.72, cosu);
+	float flick = 0.5 + 0.5 * sin(p.x * 1.7 + p.y * 1.3 + t * 2.0) * sin(p.x * 0.9 - p.y * 1.1 + t * 1.4);
+	vec3 under_em = mix(vec3(0.03, 0.2, 0.26), sky_col * (1.25 + 0.45 * flick), uwin * 0.95);
 
 	// --- how deep is the water under this pixel?
 	float d = texture(depth_tex, SCREEN_UV).r;
@@ -108,6 +125,16 @@ void fragment() {
 	vec3 refl = mix(sky_col, texture(reflect_tex, clamp(rf, vec2(0.002), vec2(0.998))).rgb, use_reflection);
 	float F = clamp(fresnel * 1.2 + 0.06, 0.0, 0.97);
 
+	// --- stylised ripple patches: broad bands stretched along the flow, like painted strokes,
+	// that catch the sky while the water between them stays clear and shows the bed
+	vec2 sp = p * vec2(0.07, 0.24) + vec2(t * 0.012, t * 0.004);
+	float pa = texture(foam_tex, sp).r;
+	float pb = texture(foam_tex, p * vec2(0.17, 0.52) - vec2(t * 0.02, -t * 0.006) + pa * 0.15).r;
+	float pc = texture(foam_tex, p * vec2(0.45, 1.3) + vec2(t * 0.03, 0.0)).r;
+	float patches = smoothstep(0.46, 0.62, pa * 0.55 + pb * 0.33 + pc * 0.12) * mix(0.55, 1.0, fade) * mix(0.4, 1.0, smoothstep(0.3, 2.0, depth_m));
+	F = clamp(F + patches * 0.3 * (1.0 - F), 0.0, 0.95);
+	refl = mix(refl, sky_col, patches * 0.25);
+
 	// --- thin, soft shoreline foam
 	float fn = texture(foam_tex, p * 0.28 + vec2(0.0, t * 0.012)).r;
 	float fn2 = texture(foam_tex, p * 0.9 - vec2(t * 0.02, 0.0)).r;
@@ -117,6 +144,10 @@ void fragment() {
 	foam = max(foam, smoothstep(0.12, 0.0, edge) * 0.8);
 	float crest = smoothstep(0.24, 0.34, swell_h(wpos.xz, t)) * smoothstep(0.5, 0.75, fn * 0.7 + fn2 * 0.4 + 0.1);
 	foam = max(foam, crest * 0.4 * wave_height_scale);
+	// lapping waves: ridges that roll toward the shore and break into thin foam as the water gets shallow
+	float lap = 0.5 + 0.5 * sin(depth_m * 4.5 + t * 1.5 + (fn - 0.5) * 2.5);
+	float lap_band = smoothstep(0.84, 0.97, lap) * (1.0 - smoothstep(0.3, 2.4, depth_m)) * smoothstep(0.08, 0.4, depth_m);
+	foam = max(foam, lap_band * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5) * 0.75);
 	foam = clamp(foam, 0.0, 0.92);
 	// what is already lit (the bed and the mirrored scenery) glows from the surface;
 	// the scattered body colour and the foam are lit by the real lights, so they follow the sun, shadows and dusk
@@ -127,6 +158,11 @@ void fragment() {
 	NORMAL = n_v;
 	ROUGHNESS = 0.05;
 	ALPHA = clamp(depth_m * 5.0, 0.0, 1.0);
+	if (!FRONT_FACING) {
+		ALBEDO = vec3(0.0);
+		EMISSION = under_em;
+		ALPHA = 1.0;
+	}
 }
 
 void light() {

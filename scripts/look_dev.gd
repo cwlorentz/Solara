@@ -6,8 +6,10 @@ extends Node3D
 
 const GORGE_ORIGIN := Vector3(0, 400, 0)
 const WATER_Y := -0.8
+const WAVE_HEIGHT := 0.55   # swell height scale, also given to the water shader
 
 var cam: Camera3D
+var _env_kind := "vista"
 var fly_mode := true   # free-fly camera; gameplay scenes turn this off
 var _nz := FastNoiseLite.new()
 var _nz3 := FastNoiseLite.new()
@@ -103,6 +105,7 @@ func _setup_world() -> void:
 	cam.add_child(_motes)
 
 func _set_env(kind: String) -> void:
+	_env_kind = kind
 	if kind == "gorge":
 		_env.ambient_light_color = Color(0.78, 0.66, 0.5)
 		_env.ambient_light_energy = 0.55
@@ -425,7 +428,10 @@ func _hfn(x: float, z: float) -> float:
 	var base := _nz.get_noise_2d(x * 0.011, z * 0.011) * 7.0 + _nz.get_noise_2d(x * 0.04 + 40.0, z * 0.04) * 1.2 + 3.0
 	# the lake basin
 	var d := Vector2(x - 55.0, z + 60.0).length()
-	base -= 11.0 * smoothstep(1.0, 0.0, d / 62.0)
+	var sd := smoothstep(1.0, 0.0, d / 62.0)
+	# a gentle shelf of shallows around the shore, then the lake drops away
+	var dep := 11.0 * sd if sd < 0.35 else 3.85 + 7.15 * pow((sd - 0.35) / 0.65, 1.8)
+	base -= dep
 	# mountains: ridged, rising with distance
 	var r := Vector2(x, z).length()
 	var m := smoothstep(230.0, 700.0, r)
@@ -477,7 +483,7 @@ vec3 ground_color(vec3 gpos, vec3 gnor) {
 	col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(380.0, 470.0, gpos.y + n2 * 50.0) * smoothstep(0.2, 0.6, gnor.y + 0.3));
 	// shoreline sand and the lake bed
 	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, gpos.y + 0.8)) * step(gpos.y, 0.6));
-	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)));
+	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)) * 0.55);
 	return col;
 }
 """
@@ -487,8 +493,18 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
+uniform float water_y = -0.8;
 void fragment() {
-	ALBEDO = ground_color(wpos, wn);
+	vec3 col = ground_color(wpos, wn);
+	// sun nets of light that wobble across the bed under the water
+	float dw = water_y - wpos.y;
+	if (dw > 0.0) {
+		float c1 = 1.0 - abs(vnoise(wpos.xz * 1.5 + vec2(TIME * 0.22, TIME * 0.13)) * 2.0 - 1.0);
+		float c2 = 1.0 - abs(vnoise(wpos.xz * 2.3 - vec2(TIME * 0.17, -TIME * 0.2) + 7.0) * 2.0 - 1.0);
+		float net = pow(c1 * c2, 4.0);
+		col += vec3(0.55, 0.6, 0.4) * net * 1.6 * (1.0 - smoothstep(0.3, 3.5, dw));
+	}
+	ALBEDO = col;
 	ROUGHNESS = 1.0;
 }
 """
@@ -553,16 +569,43 @@ var _refl_cam: Camera3D
 
 ## a seamless noise picture, turned into a smooth normal map (or kept as a height picture)
 func _noise_tex(freq: float, seed_v: int, as_normal: bool, bump: float = 6.0) -> ImageTexture:
+	# Built from smooth floating-point noise, then stored in a half-float picture. The old version went through an
+	# 8-bit picture, which only has 256 height steps, so the water normals came out stepped and blocky.
+	var size := 256
+	var cells := freq * 512.0
 	var n := FastNoiseLite.new()
 	n.seed = seed_v
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n.fractal_type = FastNoiseLite.FRACTAL_FBM
 	n.fractal_octaves = 4
-	n.frequency = freq
-	var img := n.get_seamless_image(512, 512, false, true)
-	img.convert(Image.FORMAT_RGBA8)
-	if as_normal:
-		img.bump_map_to_normal_map(bump)
+	n.frequency = 1.0
+	var hs := PackedFloat32Array()
+	hs.resize(size * size)
+	for y in size:
+		var fy := float(y) / size
+		var wy := fy * cells
+		for x in size:
+			var fx := float(x) / size
+			var wx := fx * cells
+			# four shifted copies blended so the picture tiles with no seam
+			hs[y * size + x] = (n.get_noise_2d(wx, wy) * (1.0 - fx) * (1.0 - fy)
+				+ n.get_noise_2d(wx - cells, wy) * fx * (1.0 - fy)
+				+ n.get_noise_2d(wx, wy - cells) * (1.0 - fx) * fy
+				+ n.get_noise_2d(wx - cells, wy - cells) * fx * fy) * 1.6
+	var img := Image.create(size, size, false, Image.FORMAT_RGBAH)
+	var k := bump * 0.01 * size / cells * 0.5
+	for y in size:
+		for x in size:
+			if as_normal:
+				var hl := hs[y * size + (x - 1 + size) % size]
+				var hr := hs[y * size + (x + 1) % size]
+				var hu := hs[((y - 1 + size) % size) * size + x]
+				var hd := hs[((y + 1) % size) * size + x]
+				var nv := Vector3((hl - hr) * k, (hu - hd) * k, 1.0).normalized()
+				img.set_pixel(x, y, Color(nv.x * 0.5 + 0.5, nv.y * 0.5 + 0.5, nv.z * 0.5 + 0.5, 1.0))
+			else:
+				var h := hs[y * size + x] * 0.5 + 0.5
+				img.set_pixel(x, y, Color(h, h, h, 1.0))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -573,15 +616,17 @@ func _water() -> void:
 	_water_mat.set_shader_parameter("normal_a", _noise_tex(0.012, 21, true, 7.0))
 	_water_mat.set_shader_parameter("normal_b", _noise_tex(0.03, 22, true, 5.0))
 	_water_mat.set_shader_parameter("foam_tex", _noise_tex(0.02, 23, false))
+	_water_mat.set_shader_parameter("height_b", _noise_tex(0.03, 22, false))
+	_water_mat.set_shader_parameter("wave_height_scale", WAVE_HEIGHT)
 	# a mirror camera renders the scenery upside down for the reflection
 	_refl_vp = SubViewport.new()
-	_refl_vp.size = Vector2i(960, 540)
+	_refl_vp.size = Vector2i(1280, 720)
 	_refl_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_refl_vp.world_3d = get_viewport().world_3d
 	_refl_vp.msaa_3d = Viewport.MSAA_DISABLED
 	add_child(_refl_vp)
 	_refl_cam = Camera3D.new()
-	_refl_cam.cull_mask = 1048575 & ~2   # everything except the water itself
+	_refl_cam.cull_mask = 1048575 & ~2 & ~4   # not the water itself, and not the held wand (layer 3)
 	_refl_vp.add_child(_refl_cam)
 	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
 	_water_mat.set_shader_parameter("height_tex", _noise_tex(0.012, 21, false))
@@ -592,15 +637,15 @@ func _water() -> void:
 
 ## a disc of water that is dense near the middle (where the camera is) and coarse far away
 func _polar_mesh() -> ArrayMesh:
-	var rings := 64
-	var segs := 160
+	var rings := 70
+	var segs := 192
 	var radii := PackedFloat32Array()
 	var r := 0.0
 	radii.append(0.0)
-	var step := 0.35
+	var step := 0.22
 	for i in rings:
 		r += step
-		step *= 1.12
+		step *= 1.11
 		radii.append(r)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
@@ -628,10 +673,102 @@ func _polar_mesh() -> ArrayMesh:
 	mesh.custom_aabb = AABB(Vector3(-4000, -20, -4000), Vector3(8000, 40, 8000))
 	return mesh
 
+# ------------------------------------------------------------------ underwater
+var _uw := false
+var _uw_rect: ColorRect
+var _uw_layer: CanvasLayer
+var _uw_bubbles: CPUParticles3D
+
+func _swell_h(x: float, z: float, t: float) -> float:
+	return 0.16 * sin((x * 0.9439 + z * 0.3303) * 0.52 - t * 0.75) \
+		+ 0.10 * sin((x * -0.3714 + z * 0.9285) * 0.88 - t * 0.95 + 1.3) \
+		+ 0.055 * sin((x * 0.6644 - z * 0.7474) * 1.45 - t * 1.25 + 2.1)
+
+## height of the water surface at a spot (the big swells; matches what the water shader draws)
+func water_y_at(x: float, z: float) -> float:
+	return WATER_Y + _swell_h(x, z, Time.get_ticks_msec() * 0.001) * WAVE_HEIGHT
+
+func _setup_underwater() -> void:
+	_uw_layer = CanvasLayer.new()
+	_uw_layer.layer = 3
+	add_child(_uw_layer)
+	_uw_rect = ColorRect.new()
+	_uw_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_uw_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
+uniform float depth = 0.0;
+void fragment() {
+	vec2 uv = SCREEN_UV;
+	vec2 w = vec2(sin(uv.y * 26.0 + TIME * 1.7), cos(uv.x * 22.0 + TIME * 1.3)) * 0.003;
+	vec3 c = texture(screen_tex, uv + w).rgb;
+	c = mix(c, c * vec3(0.35, 1.0, 1.1), 0.4);
+	c = mix(c, vec3(0.06, 0.32, 0.4) * (0.6 + 0.4 * dot(c, vec3(0.33))), 0.28);
+	float d = clamp(depth / 9.0, 0.0, 1.0);
+	c *= mix(1.0, 0.4, d);
+	float vig = 1.0 - smoothstep(0.35, 1.15, length((uv - 0.5) * vec2(1.4, 1.0)));
+	c *= 0.62 + 0.38 * vig;
+	COLOR = vec4(c, 1.0);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	_uw_rect.material = m
+	_uw_rect.visible = false
+	_uw_layer.add_child(_uw_rect)
+	_uw_bubbles = CPUParticles3D.new()
+	_uw_bubbles.amount = 40
+	_uw_bubbles.lifetime = 5.0
+	_uw_bubbles.preprocess = 5.0
+	_uw_bubbles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_uw_bubbles.emission_box_extents = Vector3(7, 3, 7)
+	_uw_bubbles.direction = Vector3.UP
+	_uw_bubbles.spread = 20.0
+	_uw_bubbles.gravity = Vector3.ZERO
+	_uw_bubbles.initial_velocity_min = 0.3
+	_uw_bubbles.initial_velocity_max = 0.8
+	var bm := SphereMesh.new()
+	bm.radius = 0.03
+	bm.height = 0.06
+	bm.radial_segments = 6
+	bm.rings = 3
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.albedo_color = Color(0.85, 1.0, 1.0)
+	bm.material = bmat
+	_uw_bubbles.mesh = bm
+	_uw_bubbles.emitting = false
+	cam.add_child(_uw_bubbles)
+
+func is_underwater() -> bool:
+	return _uw
+
+func _update_underwater() -> void:
+	if cam == null or _water_mat == null:
+		return
+	if _uw_rect == null:
+		_setup_underwater()
+	var cp := cam.global_position
+	var surf := water_y_at(cp.x, cp.z)
+	var uw := cp.y < surf - 0.02
+	if uw:
+		_env.fog_light_color = Color(0.1, 0.42, 0.5)
+		_env.fog_density = 0.06
+		_env.fog_sun_scatter = 0.0
+		(_uw_rect.material as ShaderMaterial).set_shader_parameter("depth", surf - cp.y)
+	elif _uw:
+		_set_env(_env_kind)
+	if uw != _uw:
+		_uw = uw
+		_uw_rect.visible = uw
+		_uw_bubbles.emitting = uw
+
 func _update_reflection() -> void:
 	if _refl_cam == null or cam == null:
 		return
-	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.5).round())
+	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.75).round())
 	if vs.x > 16 and vs != _refl_vp.size:
 		_refl_vp.size = vs
 	var cp := cam.global_position
@@ -1189,6 +1326,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	_update_grass()
+	_update_underwater()
 	if _water_mat and _sun:
 		_update_reflection()
 		if _water_mi and cam:

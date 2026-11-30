@@ -54,11 +54,13 @@ void fragment() {
 		v1 = abs(v1 / n - luma(mean1) * luma(mean1));
 		v2 = abs(v2 / n - luma(mean2) * luma(mean2));
 		v3 = abs(v3 / n - luma(mean3) * luma(mean3));
-		float mn = min(min(v0, v1), min(v2, v3));
-		col = mean0;
-		if (v1 == mn) col = mean1;
-		if (v2 == mn) col = mean2;
-		if (v3 == mn) col = mean3;
+		// Blend the four brush-patch averages by how calm each one is, instead of snapping to the single
+		// calmest one. The snapping is what made busy areas such as water look blocky and pixelated.
+		float w0 = 1.0 / (1.0 + pow(v0 * 1000.0 + 0.000001, 3.0));
+		float w1 = 1.0 / (1.0 + pow(v1 * 1000.0 + 0.000001, 3.0));
+		float w2 = 1.0 / (1.0 + pow(v2 * 1000.0 + 0.000001, 3.0));
+		float w3 = 1.0 / (1.0 + pow(v3 * 1000.0 + 0.000001, 3.0));
+		col = (mean0 * w0 + mean1 * w1 + mean2 * w2 + mean3 * w3) / (w0 + w1 + w2 + w3);
 		// keep a little of the original so fine texture survives
 		col = mix(col, base, 0.35);
 		// storybook grade

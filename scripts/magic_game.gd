@@ -66,6 +66,10 @@ var pvy := 0.0
 var pvel := Vector3.ZERO
 var pkb := Vector3.ZERO
 var grounded := false
+var swimming := false
+var breath := 20.0
+var max_breath := 20.0
+var _breath_warned := false
 var hp := 100.0
 var max_hp := 100.0
 var mana := 100.0
@@ -98,6 +102,8 @@ var _staff_light: OmniLight3D
 var _hud: CanvasLayer
 var _hp_fill: ColorRect
 var _hp_txt: Label
+var _breath_root: Control
+var _breath_fill: ColorRect
 var _mp_fill: ColorRect
 var _mp_txt: Label
 var _xp_fill: ColorRect
@@ -149,22 +155,44 @@ func _build_staff() -> void:
 	_staff = Node3D.new()
 	cam.add_child(_staff)
 	_staff.position = Vector3(0.42, -0.5, -0.85)
-	var wood := _toon(Color(0.42, 0.28, 0.17), 0.012, 2)
+	var wood := _toon(Color(0.36, 0.23, 0.14), 0.008, 2)
 	var shaft := CylinderMesh.new()
-	shaft.top_radius = 0.022
-	shaft.bottom_radius = 0.03
-	shaft.height = 1.1
+	shaft.top_radius = 0.016
+	shaft.bottom_radius = 0.024
+	shaft.height = 1.05
+	shaft.radial_segments = 10
 	_add_mesh(shaft, wood, Vector3(0, 0.0, 0), _staff)
+	# a cloth-wrapped grip
+	var grip := CylinderMesh.new()
+	grip.top_radius = 0.028
+	grip.bottom_radius = 0.028
+	grip.height = 0.16
+	grip.radial_segments = 10
+	_add_mesh(grip, _toon(Color(0.62, 0.3, 0.25), 0.006, 2), Vector3(0, -0.12, 0), _staff)
+	# a ring of wood cradling the crystal
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.034
+	ring.outer_radius = 0.056
+	ring.rings = 16
+	ring.ring_segments = 8
+	var rm := _add_mesh(ring, wood, Vector3(0, 0.56, 0), _staff)
+	rm.rotation_degrees = Vector3(90, 0, 0)
 	var sm := SphereMesh.new()
-	sm.radius = 0.05
-	sm.height = 0.1
-	_staff_orb = _add_mesh(sm, _fx_mat(Color.WHITE), Vector3(0, 0.62, 0), _staff)
+	sm.radius = 0.036
+	sm.height = 0.072
+	sm.radial_segments = 14
+	sm.rings = 8
+	_staff_orb = _add_mesh(sm, _fx_mat(Color.WHITE), Vector3(0, 0.56, 0), _staff)
 	_staff_light = OmniLight3D.new()
-	_staff_light.position = Vector3(0, 0.62, 0)
-	_staff_light.omni_range = 5.0
-	_staff_light.light_energy = 0.8
+	_staff_light.position = Vector3(0, 0.6, 0)
+	_staff_light.omni_range = 3.5
+	_staff_light.light_energy = 0.5
 	_staff.add_child(_staff_light)
-	_staff.scale = Vector3(0.7, 0.7, 0.7)
+	_staff.scale = Vector3(0.75, 0.75, 0.75)
+	# the wand lives on its own visual layer so the water's mirror camera never draws it
+	for c in _staff.get_children():
+		if c is MeshInstance3D:
+			(c as MeshInstance3D).layers = 4
 
 func _build_beacons() -> void:
 	var angles := [62.0, 90.0, 118.0]
@@ -278,6 +306,7 @@ func _process(dt: float) -> void:
 	_update_beacons(dt)
 	_update_nodes(dt)
 	_update_staff(dt)
+	_update_breath(dt)
 	_update_hud(dt)
 
 func _dmg_mult() -> float:
@@ -313,9 +342,21 @@ func _ground(x: float, z: float, feet: float) -> float:
 func _can_stand(x: float, z: float, feet: float) -> bool:
 	return _ground(x, z, feet) > WATER_Y - 1.1
 
+func _check_faint() -> void:
+	if hp <= 0.0:
+		hp = max_hp
+		mana = max_mana
+		ppos = Vector3(START.x, _gh(START.x, START.y), START.y)
+		pvy = 0.0
+		pkb = Vector3.ZERO
+		swimming = false
+		breath = max_breath
+		_msg("You fainted and woke up back at camp.", 4.0)
+
 func _move_player(dt: float) -> void:
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var inp := Vector2.ZERO
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if captured:
 		if Input.is_key_pressed(KEY_W): inp.y -= 1.0
 		if Input.is_key_pressed(KEY_S): inp.y += 1.0
 		if Input.is_key_pressed(KEY_A): inp.x -= 1.0
@@ -323,22 +364,60 @@ func _move_player(dt: float) -> void:
 	inp = inp.normalized()
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
-	var wish := right * inp.x + fwd * (-inp.y)
+	var surf := water_y_at(ppos.x, ppos.z)
+	var g_here := _ground(ppos.x, ppos.z, ppos.y)
+	# deep water: swim instead of walking
+	if not swimming and g_here < surf - 1.3 and ppos.y < surf - 0.3:
+		swimming = true
+		pvy *= 0.2
+		_burst(Vector3(ppos.x, surf, ppos.z), Color(0.9, 1.0, 1.0), 30, 3.5, 0.6, 0.07, Vector3(0, -6, 0))
+	elif swimming and g_here >= surf - 1.1:
+		swimming = false
+		pvy = 0.0
+	if swimming:
+		# swim where you look: aim down to dive, up to surface. Space rises, Ctrl or C dives, you float up when idle.
+		var cf := -cam.global_transform.basis.z
+		var sw := right * inp.x + cf * (-inp.y)
+		var sp := 6.0 if Input.is_key_pressed(KEY_SHIFT) else 3.8
+		var v3 := Vector3(pvel.x, pvy, pvel.z).move_toward(sw * sp, 14.0 * dt)
+		if captured and Input.is_key_pressed(KEY_SPACE):
+			v3.y = move_toward(v3.y, 2.8, 12.0 * dt)
+		elif captured and (Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)):
+			v3.y = move_toward(v3.y, -2.8, 12.0 * dt)
+		elif inp == Vector2.ZERO:
+			v3.y = move_toward(v3.y, 0.8 if ppos.y < surf - 1.25 else 0.0, 4.0 * dt)
+		pvel = Vector3(v3.x, 0.0, v3.z)
+		pvy = v3.y
+		pkb = pkb.move_toward(Vector3.ZERO, 22.0 * dt)
+		var hstep := (pvel + pkb) * dt
+		for ax in [Vector3(hstep.x, 0, 0), Vector3(0, 0, hstep.z)]:
+			var np: Vector3 = ppos + ax
+			if _ground(np.x, np.z, ppos.y) > ppos.y + 0.7:
+				continue
+			ppos += ax
+		ppos.y += pvy * dt
+		var bed := _ground(ppos.x, ppos.z, ppos.y) + 0.1
+		var top := surf - 1.2
+		if ppos.y >= top:
+			pvy = minf(pvy, 0.0)
+		ppos.y = clampf(ppos.y, bed, maxf(top, bed))
+		grounded = false
+		_check_faint()
+		return
 	var speed := 11.0 if Input.is_key_pressed(KEY_SHIFT) else 7.0
 	if ppos.y < WATER_Y + 0.1 and _gh(ppos.x, ppos.z) < WATER_Y:
 		speed *= 0.6
+	var wish := right * inp.x + fwd * (-inp.y)
 	pvel = pvel.move_toward(wish * speed, (55.0 if grounded else 18.0) * dt)
 	pkb = pkb.move_toward(Vector3.ZERO, 22.0 * dt)
 	var step := (pvel + pkb) * dt
 	for ax in [Vector3(step.x, 0, 0), Vector3(0, 0, step.z)]:
 		var np: Vector3 = ppos + ax
 		var g := _ground(np.x, np.z, ppos.y)
-		if g < WATER_Y - 1.1:
-			continue
 		if g > ppos.y + 0.75:
 			continue
 		ppos += ax
-	if grounded and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_key_pressed(KEY_SPACE):
+	if grounded and captured and Input.is_key_pressed(KEY_SPACE):
 		pvy = 7.2
 		grounded = false
 	pvy -= 22.0 * dt
@@ -350,13 +429,7 @@ func _move_player(dt: float) -> void:
 		grounded = true
 	else:
 		grounded = false
-	if hp <= 0.0:
-		hp = max_hp
-		mana = max_mana
-		ppos = Vector3(START.x, _gh(START.x, START.y), START.y)
-		pvy = 0.0
-		pkb = Vector3.ZERO
-		_msg("You fainted and woke up back at camp.", 4.0)
+	_check_faint()
 
 # ------------------------------------------------------------------ aiming
 ## Walks a ray from the camera. kind: enemy / ground / water / platform / none
@@ -441,6 +514,9 @@ func debug_cast(i: int) -> void:
 	_cast(i)
 
 func _firebolt() -> bool:
+	if is_underwater():
+		_msg("The flame fizzles out underwater.", 1.5)
+		return false
 	var tgt: Dictionary = _aim(80.0)
 	var o := _tip()
 	var dir: Vector3 = ((tgt["pos"] as Vector3) - o).normalized()
@@ -954,7 +1030,7 @@ func _update_staff(dt: float) -> void:
 	var bob := sin(_t * 9.0) * 0.012 if moving else 0.0
 	_staff.position = Vector3(0.42 + sway, -0.5 + bob + _kick * 0.03, -0.85 + _kick * 0.12)
 	_staff.rotation_degrees = Vector3(-20 + _kick * 28.0, 0, -10)
-	_staff_light.light_energy = 0.7 + 0.3 * sin(_t * 5.0) + _kick * 1.5
+	_staff_light.light_energy = 0.4 + 0.15 * sin(_t * 5.0) + _kick * 1.2
 
 # ------------------------------------------------------------------ HUD
 func _label(text: String, size: int, parent: Node, pos: Vector2, col: Color = Color.WHITE) -> Label:
@@ -1010,6 +1086,15 @@ func _build_hud() -> void:
 	_rect(bp, Vector2(0, 28), Vector2(290, 18), Color(0.1, 0.04, 0.04, 0.75))
 	_hp_fill = _rect(bp, Vector2(0, 28), Vector2(290, 18), Color(0.85, 0.2, 0.22))
 	_hp_txt = _label("", 13, bp, Vector2(6, 26))
+	# breath meter, shown above the bars only while you are short of air
+	_breath_root = Control.new()
+	_breath_root.position = Vector2(150, -24)
+	_breath_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bp.add_child(_breath_root)
+	_rect(_breath_root, Vector2(0, 0), Vector2(300, 14), Color(0.04, 0.1, 0.14, 0.78))
+	_breath_fill = _rect(_breath_root, Vector2(0, 0), Vector2(300, 14), Color(0.45, 0.85, 0.95))
+	_label("Breath", 12, _breath_root, Vector2(6, -3))
+	_breath_root.visible = false
 	_rect(bp, Vector2(310, 28), Vector2(290, 18), Color(0.04, 0.06, 0.12, 0.75))
 	_mp_fill = _rect(bp, Vector2(310, 28), Vector2(290, 18), Color(0.25, 0.5, 0.95))
 	_mp_txt = _label("", 13, bp, Vector2(316, 26))
@@ -1062,14 +1147,31 @@ func _build_hud() -> void:
 	_prompt_txt.anchor_top = 0.62
 	_prompt_txt.anchor_bottom = 0.62
 	_goal_txt = _label("", 17, root, Vector2(18, 16), Color(1, 0.88, 0.6))
-	_label("WASD move   Shift run   Space jump   1-6 / wheel spell   Left click cast   E gather whorls   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
+	_label("WASD move   Shift run   Space jump (rises when swimming)   Ctrl dive   1-6 / wheel spell   Left click cast   E gather whorls   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
 
 func _msg(text: String, secs: float = 3.0) -> void:
 	if _msg_txt:
 		_msg_txt.text = text
 	_msg_t = secs
 
+func _update_breath(dt: float) -> void:
+	if is_underwater():
+		breath = maxf(breath - dt, 0.0)
+		if breath <= 5.0 and not _breath_warned:
+			_breath_warned = true
+			_msg("Running out of air! Swim up to the surface.", 2.5)
+		if breath <= 0.0:
+			hp -= 7.0 * dt   # drowning
+			_hurt_flash = maxf(_hurt_flash, 0.5)
+	else:
+		breath = minf(breath + 8.0 * dt, max_breath)
+		if breath >= max_breath:
+			_breath_warned = false
+
 func _update_hud(dt: float) -> void:
+	_breath_root.visible = breath < max_breath - 0.05
+	_breath_fill.size.x = 300.0 * clampf(breath / max_breath, 0.0, 1.0)
+	_breath_fill.color = Color(0.45, 0.85, 0.95) if breath > 5.0 else Color(0.95, 0.4, 0.35)
 	_hp_fill.size.x = 290.0 * clampf(hp / max_hp, 0.0, 1.0)
 	_hp_txt.text = "Health %d / %d" % [int(hp), int(max_hp)]
 	_mp_fill.size.x = 290.0 * clampf(mana / max_mana, 0.0, 1.0)
