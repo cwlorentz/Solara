@@ -522,6 +522,7 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
 
 var _water_mat: ShaderMaterial
+var _water_mi: MeshInstance3D
 var _sky_mat: ProceduralSkyMaterial
 var _refl_vp: SubViewport
 var _refl_cam: Camera3D
@@ -559,13 +560,49 @@ func _water() -> void:
 	_refl_cam.cull_mask = 1048575 & ~2   # everything except the water itself
 	_refl_vp.add_child(_refl_cam)
 	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(3000, 3000)
-	pm.subdivide_width = 8
-	pm.subdivide_depth = 8
-	var mi := _add_mesh(pm, _water_mat, Vector3(0, WATER_Y, 0))
+	_water_mat.set_shader_parameter("height_tex", _noise_tex(0.012, 21, false))
+	_water_mi = _add_mesh(_polar_mesh(), _water_mat, Vector3(0, WATER_Y, 0))
+	var mi := _water_mi
 	mi.layers = 2
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## a disc of water that is dense near the middle (where the camera is) and coarse far away
+func _polar_mesh() -> ArrayMesh:
+	var rings := 64
+	var segs := 160
+	var radii := PackedFloat32Array()
+	var r := 0.0
+	radii.append(0.0)
+	var step := 0.35
+	for i in rings:
+		r += step
+		step *= 1.12
+		radii.append(r)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for i in radii.size():
+		for j in segs:
+			var a := TAU * float(j) / segs
+			verts.append(Vector3(cos(a) * radii[i], 0.0, sin(a) * radii[i]))
+			norms.append(Vector3.UP)
+	for i in radii.size() - 1:
+		for j in segs:
+			var j2 := (j + 1) % segs
+			var a0 := i * segs + j
+			var b0 := i * segs + j2
+			var c0 := (i + 1) * segs + j
+			var d0 := (i + 1) * segs + j2
+			idx.append_array([a0, c0, b0, c0, d0, b0])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.custom_aabb = AABB(Vector3(-4000, -20, -4000), Vector3(8000, 40, 8000))
+	return mesh
 
 func _update_reflection() -> void:
 	if _refl_cam == null or cam == null:
@@ -877,6 +914,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(dt: float) -> void:
 	if _water_mat and _sun:
 		_update_reflection()
+		if _water_mi and cam:
+			_water_mi.global_position = Vector3(cam.global_position.x, WATER_Y, cam.global_position.z)
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0
 	if Input.is_key_pressed(KEY_S): v.z += 1.0

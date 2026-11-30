@@ -12,6 +12,7 @@ uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest
 uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D normal_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_b : filter_linear_mipmap, repeat_enable;
+uniform sampler2D height_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D reflect_tex : filter_linear, repeat_disable;
 uniform float use_reflection = 1.0;
@@ -25,40 +26,55 @@ uniform float glint = 1.0;
 uniform float wave_strength = 0.9;
 uniform float foam_width = 0.7;
 uniform float refraction = 0.06;
+uniform float parallax = 0.35;       // how deep the ripple troughs look (metres of apparent depth)
+uniform float wave_height_scale = 0.5;
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
 varying vec3 wpos;
 
-void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+// long swells as travelling sines; the same function gives the height (vertex) and the slope (fragment)
+const vec2 D1 = vec2(0.9439, 0.3303);
+const vec2 D2 = vec2(-0.3714, 0.9285);
+const vec2 D3 = vec2(0.6644, -0.7474);
+
+float swell_h(vec2 p, float t) {
+	return 0.16 * sin(dot(p, D1) * 0.52 - t * 0.75)
+		+ 0.10 * sin(dot(p, D2) * 0.88 - t * 0.95 + 1.3)
+		+ 0.055 * sin(dot(p, D3) * 1.45 - t * 1.25 + 2.1);
 }
 
-// gradient of a few long swells (sum of travelling sines)
 vec2 swell(vec2 p, float t) {
-	vec2 g = vec2(0.0);
-	vec2 d1 = normalize(vec2(1.0, 0.35));
-	vec2 d2 = normalize(vec2(-0.4, 1.0));
-	vec2 d3 = normalize(vec2(0.8, -0.9));
-	g += d1 * 0.035 * 0.55 * cos(dot(p, d1) * 0.55 - t * 0.7);
-	g += d2 * 0.025 * 0.85 * cos(dot(p, d2) * 0.85 - t * 0.9 + 1.3);
-	g += d3 * 0.015 * 1.4 * cos(dot(p, d3) * 1.4 - t * 1.2 + 2.1);
-	return g;
+	return D1 * 0.16 * 0.52 * cos(dot(p, D1) * 0.52 - t * 0.75)
+		+ D2 * 0.10 * 0.88 * cos(dot(p, D2) * 0.88 - t * 0.95 + 1.3)
+		+ D3 * 0.055 * 1.45 * cos(dot(p, D3) * 1.45 - t * 1.25 + 2.1);
+}
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// real wave geometry; calmer toward the horizon where the mesh is coarse
+	float far_fade = 1.0 / (1.0 + length(VERTEX.xz) / 260.0);
+	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade;
 }
 
 void fragment() {
 	float t = TIME;
 	vec2 p = wpos.xz;
-	float dist = length((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - wpos + (INV_VIEW_MATRIX * vec4(0,0,0,1)).xyz - wpos);
 	float cam_dist = length((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - INV_VIEW_MATRIX[3].xyz);
 
 	// --- smooth wave normal; fades out with distance so far water doesn't shimmer
 	vec2 fl = flow * t;
+	// ripple parallax: troughs look deeper by sliding the lookups along the view direction
+	vec3 vdir_w = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+	vec2 poff = -vdir_w.xz / max(vdir_w.y, 0.25) * parallax;
+	float ph = texture(height_tex, p * 0.035 + vec2(t * 0.006, t * 0.004) - fl * 0.035).r - 0.5;
+	ph += texture(height_tex, (p + poff * ph) * 0.035 + vec2(t * 0.006, t * 0.004) - fl * 0.035).r - 0.5;
+	p += poff * ph * 0.5 * (1.0 / (1.0 + cam_dist * 0.02));
 	vec3 na = texture(normal_a, p * 0.035 + vec2(t * 0.006, t * 0.004) - fl * 0.035).xyz * 2.0 - 1.0;
 	vec3 nb = texture(normal_b, p * 0.11 + vec2(-t * 0.009, t * 0.007) - fl * 0.11).xyz * 2.0 - 1.0;
 	vec3 nc = texture(normal_b, p * 0.37 + vec2(t * 0.02, -t * 0.015) - fl * 0.37).xyz * 2.0 - 1.0;
 	float fade = 1.0 / (1.0 + cam_dist * 0.012);
-	vec2 grad = (na.xy * 0.55 + nb.xy * 0.28 + nc.xy * 0.07 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t);
+	vec2 grad = (na.xy * 0.55 + nb.xy * 0.28 + nc.xy * 0.07 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t) * wave_height_scale;
 	vec3 n_w = normalize(vec3(-grad.x, 1.0, -grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
 
@@ -99,6 +115,8 @@ void fragment() {
 	float edge = depth_m + (fn - 0.5) * 0.6 + (fn2 - 0.5) * 0.25 - wash * 0.12;
 	float foam = smoothstep(foam_width, foam_width * 0.15, edge) * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5 + 0.15);
 	foam = max(foam, smoothstep(0.12, 0.0, edge) * 0.8);
+	float crest = smoothstep(0.24, 0.34, swell_h(wpos.xz, t)) * smoothstep(0.5, 0.75, fn * 0.7 + fn2 * 0.4 + 0.1);
+	foam = max(foam, crest * 0.4 * wave_height_scale);
 	foam = clamp(foam, 0.0, 0.92);
 	// what is already lit (the bed and the mirrored scenery) glows from the surface;
 	// the scattered body colour and the foam are lit by the real lights, so they follow the sun, shadows and dusk
