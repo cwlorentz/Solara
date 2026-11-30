@@ -34,9 +34,9 @@ fog_light_color = Color(0.75, 0.88, 1, 1)
 fog_density = 0.0005
 
 [node name="Main" type="Node3D"]
-player_start = Vector3(140, 8, 24)
-car_start = Vector3(160, 8, 44)
 script = ExtResource("1_game")
+player_start = Vector3(140, 6, 24)
+car_start = Vector3(160, 6, 44)
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_main")
