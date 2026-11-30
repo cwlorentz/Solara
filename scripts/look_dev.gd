@@ -1,0 +1,838 @@
+extends Node3D
+## Look-dev scene: a small painterly storybook vignette used to get the VISUALS right.
+## Two spots: a warm hazy gorge ledge with pots, and a sunny meadow/lake vista with mountains.
+## Keys: 1..4 jump between views, WASD + mouse to fly (click to capture the mouse, Esc to release),
+## Shift = faster, P = painterly filter on/off.
+
+const GORGE_ORIGIN := Vector3(0, 400, 0)
+const WATER_Y := -0.8
+
+var cam: Camera3D
+var _nz := FastNoiseLite.new()
+var _nz3 := FastNoiseLite.new()
+var _env: Environment
+var _sun: DirectionalLight3D
+var _post: PainterlyPost
+var _motes: CPUParticles3D
+var _yaw := 0.0
+var _pitch := 0.0
+var _views := {}
+var _rock_shader: Shader
+var _leaf_shader: Shader
+
+# ------------------------------------------------------------------ setup
+func _ready() -> void:
+	_nz.seed = 5
+	_nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_nz.frequency = 1.0
+	_nz3.seed = 9
+	_nz3.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_nz3.frequency = 1.0
+	_setup_world()
+	_build_gorge()
+	_build_vista()
+	_setup_views()
+	_goto("vista_a")
+
+func _setup_world() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.25, 0.55, 0.95)
+	sky_mat.sky_horizon_color = Color(0.72, 0.88, 0.95)
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_horizon_color = Color(0.72, 0.88, 0.95)
+	sky_mat.ground_bottom_color = Color(0.45, 0.6, 0.5)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = sky
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.glow_enabled = true
+	_env.glow_intensity = 0.35
+	_env.glow_bloom = 0.0
+	_env.tonemap_exposure = 0.8
+	_env.fog_enabled = true
+	_env.adjustment_enabled = true
+	var we := WorldEnvironment.new()
+	we.environment = _env
+	add_child(we)
+	_sun = DirectionalLight3D.new()
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_max_distance = 220.0
+	_sun.rotation_degrees = Vector3(-48, 35, 0)
+	add_child(_sun)
+	var skyc := PaintedSky.new()
+	skyc.name = "PaintedSky"
+	add_child(skyc)
+	cam = Camera3D.new()
+	cam.fov = 55
+	cam.far = 6000
+	add_child(cam)
+	_post = PainterlyPost.new()
+	add_child(_post)
+	_post.tune("radius", 3)
+	_post.tune("saturation", 1.0)
+	_post.tune("warmth", 0.02)
+	# floating white motes, as in the reference
+	_motes = CPUParticles3D.new()
+	_motes.amount = 160
+	_motes.lifetime = 9.0
+	_motes.preprocess = 9.0
+	_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_motes.emission_box_extents = Vector3(14, 7, 14)
+	_motes.gravity = Vector3.ZERO
+	_motes.direction = Vector3(0.2, 1, 0.1)
+	_motes.spread = 180
+	_motes.initial_velocity_min = 0.05
+	_motes.initial_velocity_max = 0.25
+	var sm := SphereMesh.new()
+	sm.radius = 0.035
+	sm.height = 0.07
+	sm.radial_segments = 6
+	sm.rings = 3
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.albedo_color = Color(1, 1, 0.92)
+	sm.material = mm
+	_motes.mesh = sm
+	_motes.scale_amount_min = 0.5
+	_motes.scale_amount_max = 1.6
+	cam.add_child(_motes)
+
+func _set_env(kind: String) -> void:
+	if kind == "gorge":
+		_env.ambient_light_color = Color(0.78, 0.66, 0.5)
+		_env.ambient_light_energy = 0.55
+		_env.fog_light_color = Color(0.62, 0.55, 0.38)
+		_env.fog_density = 0.011
+		_env.fog_sun_scatter = 0.12
+		_env.adjustment_saturation = 1.05
+		_sun.light_color = Color(1.0, 0.86, 0.62)
+		_sun.light_energy = 0.75
+		_sun.rotation_degrees = Vector3(-40, 15, 0)
+		_motes.emission_box_extents = Vector3(10, 6, 10)
+	else:
+		_env.ambient_light_color = Color(0.82, 0.9, 1.0)
+		_env.ambient_light_energy = 0.42
+		_env.fog_light_color = Color(0.6, 0.76, 0.85)
+		_env.fog_density = 0.0016
+		_env.fog_sun_scatter = 0.25
+		_env.adjustment_saturation = 1.0
+		_sun.light_color = Color(1.0, 0.95, 0.82)
+		_sun.light_energy = 0.7
+		_sun.rotation_degrees = Vector3(-38, 40, 0)
+		_motes.emission_box_extents = Vector3(30, 12, 30)
+
+# ------------------------------------------------------------------ materials
+func _rock_mat(a: Color, b: Color, c: Color, moss: float = 0.0, brick: float = 0.0, scale: float = 0.45) -> ShaderMaterial:
+	if _rock_shader == null:
+		_rock_shader = Shader.new()
+		_rock_shader.code = """
+shader_type spatial;
+render_mode diffuse_toon, specular_disabled;
+uniform vec3 col_a : source_color = vec3(0.78, 0.55, 0.36);
+uniform vec3 col_b : source_color = vec3(0.62, 0.42, 0.28);
+uniform vec3 col_c : source_color = vec3(0.86, 0.72, 0.5);
+uniform vec3 moss_col : source_color = vec3(0.38, 0.55, 0.14);
+uniform float moss_amt = 0.0;
+uniform float brick = 0.0;
+uniform float scale = 0.45;
+varying vec3 wpos;
+varying vec3 wn;
+float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x) {
+	vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec3 p = wpos * scale;
+	// flat brush-patches: stepped low-frequency noise
+	float n = vnoise(p * 1.3) * 0.6 + vnoise(p * 3.1) * 0.4;
+	float s = floor(n * 4.0) / 3.0;
+	vec3 col = mix(col_b, col_a, clamp(s, 0.0, 1.0));
+	// layered strata, painted as soft horizontal bands
+	float band = vnoise(vec3(p.x * 0.35, p.y * 2.2, p.z * 0.35));
+	col = mix(col, col_c, smoothstep(0.62, 0.8, band) * 0.7);
+	col = mix(col, col_b * 0.85, (1.0 - smoothstep(0.12, 0.3, band)) * 0.5);
+	// tiny speckles
+	float sp = vnoise(p * 9.0);
+	col *= 0.93 + 0.14 * step(0.72, sp);
+	if (brick > 0.5) {
+		float row = floor(wpos.y / 0.8);
+		float ly = abs(fract(wpos.y / 0.8) - 0.5);
+		float horiz = (abs(wn.x) > abs(wn.z)) ? wpos.z : wpos.x;
+		float lx = abs(fract((horiz + row * 0.7) / 1.6) - 0.5);
+		float line = step(0.465, ly) + step(0.47, lx);
+		col *= 1.0 - clamp(line, 0.0, 1.0) * 0.28;
+	}
+	// moss on top surfaces
+	float up = smoothstep(0.55, 0.85, wn.y + (vnoise(p * 2.0) - 0.5) * 0.5);
+	col = mix(col, moss_col * (0.85 + 0.3 * vnoise(p * 4.0)), up * moss_amt);
+	ALBEDO = col;
+	ROUGHNESS = 1.0;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _rock_shader
+	m.set_shader_parameter("col_a", a)
+	m.set_shader_parameter("col_b", b)
+	m.set_shader_parameter("col_c", c)
+	m.set_shader_parameter("moss_amt", moss)
+	m.set_shader_parameter("brick", brick)
+	m.set_shader_parameter("scale", scale)
+	return m
+
+func _leaf_mat() -> ShaderMaterial:
+	if _leaf_shader == null:
+		_leaf_shader = Shader.new()
+		_leaf_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_toon, specular_disabled;
+uniform float alpha_cut = 0.5;
+varying vec3 wp;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	// a painted leaf: a pointed oval
+	vec2 q = (UV - vec2(0.5)) * vec2(2.2, 2.0);
+	float shape = 1.0 - (q.x * q.x * (1.0 + q.y * 0.9) + q.y * q.y * 0.9);
+	if (shape < 0.0) discard;
+	vec3 base = COLOR.rgb;
+	float edge = smoothstep(0.0, 0.25, shape);
+	ALBEDO = base * (0.7 + 0.22 * edge);
+	// lit from above whatever way the leaf faces: gives the dappled painted look
+	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.65));
+	ROUGHNESS = 1.0;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _leaf_shader
+	return m
+
+func _toon(c: Color, outline: float = 0.0, mode: int = 2) -> StandardMaterial3D:
+	return Toon.material(c, outline, mode)
+
+# ------------------------------------------------------------------ mesh helpers
+func _add_mesh(mesh: Mesh, mat: Material, pos: Vector3, parent: Node = null, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	(parent if parent else self).add_child(mi)
+	return mi
+
+## a soft, lumpy box: rounded corners and noise-displaced, with smooth shared normals
+func _rock_mesh(size: Vector3, seed_v: float, amp: float = 0.12, subs: int = 7) -> ArrayMesh:
+	var box := BoxMesh.new()
+	box.size = size
+	box.subdivide_width = subs
+	box.subdivide_height = subs
+	box.subdivide_depth = subs
+	var src := ArrayMesh.new()
+	src.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	var mdt := MeshDataTool.new()
+	mdt.create_from_surface(src, 0)
+	var half := size * 0.5
+	var minside := minf(size.x, minf(size.y, size.z))
+	for i in mdt.get_vertex_count():
+		var v := mdt.get_vertex(i)
+		var q := Vector3(v.x / half.x, v.y / half.y, v.z / half.z)
+		var maxn := maxf(absf(q.x), maxf(absf(q.y), absf(q.z)))
+		var l2 := maxf(q.length(), 0.0001)
+		v *= lerpf(1.0, maxn / l2, 0.42)
+		var nv := mdt.get_vertex_normal(i)
+		var d := _nz3.get_noise_3dv(v * (1.5 / maxf(minside, 1.0)) * 3.0 + Vector3(seed_v, seed_v * 0.7, 0.0))
+		v += nv * d * amp * minside
+		mdt.set_vertex(i, v)
+	# smooth normals across the duplicated box seams
+	var acc := {}
+	for f in mdt.get_face_count():
+		var a := mdt.get_vertex(mdt.get_face_vertex(f, 0))
+		var b := mdt.get_vertex(mdt.get_face_vertex(f, 1))
+		var c := mdt.get_vertex(mdt.get_face_vertex(f, 2))
+		var fn := (b - a).cross(c - a)
+		for k in 3:
+			var key := Vector3i((mdt.get_vertex(mdt.get_face_vertex(f, k)) * 200.0).round())
+			acc[key] = (acc[key] if acc.has(key) else Vector3.ZERO) + fn
+	for i in mdt.get_vertex_count():
+		var key2 := Vector3i((mdt.get_vertex(i) * 200.0).round())
+		mdt.set_vertex_normal(i, (acc[key2] as Vector3).normalized())
+	var out := ArrayMesh.new()
+	mdt.commit_to_surface(out)
+	return out
+
+func _rock(size: Vector3, pos: Vector3, mat: Material, seed_v: float, amp: float = 0.12, rot_y: float = 0.0, parent: Node = null) -> MeshInstance3D:
+	var mi := _add_mesh(_rock_mesh(size, seed_v, amp), mat, pos, parent)
+	mi.rotation.y = rot_y
+	return mi
+
+## surface of revolution (pots, vases)
+func _lathe(profile: Array, segs: int = 28) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for k in profile.size() - 1:
+		var p0: Vector2 = profile[k]
+		var p1: Vector2 = profile[k + 1]
+		for s in segs:
+			var a0 := TAU * float(s) / segs
+			var a1 := TAU * float(s + 1) / segs
+			var v00 := Vector3(cos(a0) * p0.x, p0.y, sin(a0) * p0.x)
+			var v10 := Vector3(cos(a1) * p0.x, p0.y, sin(a1) * p0.x)
+			var v01 := Vector3(cos(a0) * p1.x, p1.y, sin(a0) * p1.x)
+			var v11 := Vector3(cos(a1) * p1.x, p1.y, sin(a1) * p1.x)
+			for v in [v00, v10, v01, v10, v11, v01]:
+				st.add_vertex(v)
+	st.generate_normals()
+	return st.commit()
+
+func _pot(pos: Vector3, h: float, w: float, yaw: float, parent: Node = null) -> void:
+	# profile: foot, belly, shoulder, neck, flared lip, then back inside
+	var prof := [Vector2(0.0, 0.0), Vector2(0.22, 0.01), Vector2(0.42, 0.18), Vector2(0.62, 0.42), Vector2(0.58, 0.62),
+		Vector2(0.34, 0.8), Vector2(0.2, 0.9), Vector2(0.22, 0.97), Vector2(0.3, 1.0), Vector2(0.27, 1.01), Vector2(0.17, 0.95), Vector2(0.0, 0.8)]
+	var scaled := []
+	for p in prof:
+		scaled.append(Vector2((p as Vector2).x * w, (p as Vector2).y * h))
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.5, 0.64, 0.45)
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	m.roughness = 0.6
+	m.rim_enabled = true
+	m.rim = 0.2
+	m.rim_tint = 0.6
+	m.next_pass = Toon.outline(0.014, 2)
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	(parent if parent else self).add_child(root)
+	_add_mesh(_lathe(scaled), m, Vector3.ZERO, root)
+	# two handles from lip to shoulder
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.035 * h
+	tm.outer_radius = 0.1 * h
+	for sgn in [-1.0, 1.0]:
+		var hm := _add_mesh(tm, m, Vector3(sgn * 0.3 * w, 0.78 * h, 0), root)
+		hm.rotation = Vector3(PI * 0.5, 0, 0)
+		hm.scale = Vector3(1.0, 1.0, 2.3)
+
+func _leaves(center: Vector3, radius: Vector3, count: int, c_low: Color, c_high: Color, leaf_size: float, parent: Node = null, flat_z: bool = false, rng_seed: int = 1) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = rng_seed
+	var qm := QuadMesh.new()
+	qm.size = Vector2(leaf_size, leaf_size)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = qm
+	mm.instance_count = count
+	for i in count:
+		var d := Vector3(rng.randfn(0, 0.5), rng.randfn(0, 0.5), rng.randfn(0, 0.5))
+		if d.length() > 1.0:
+			d = d.normalized() * rng.randf_range(0.6, 1.0)
+		if flat_z:
+			d.z *= 0.12
+		var p := center + d * radius
+		var t := Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), p)
+		if flat_z:
+			t.basis = Basis.from_euler(Vector3(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.9, 0.9), rng.randf() * TAU)) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.7, 1.4))
+		mm.set_instance_transform(i, t)
+		var hgt := clampf(0.5 + d.y * 0.6 + rng.randf_range(-0.25, 0.25), 0.0, 1.0)
+		mm.set_instance_color(i, c_low.lerp(c_high, hgt))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = _leaf_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	(parent if parent else self).add_child(mi)
+
+# ------------------------------------------------------------------ the hero stand-in
+func _hero(pos: Vector3, yaw: float, parent: Node = null) -> Node3D:
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	(parent if parent else self).add_child(root)
+	var ow := 0.012
+	var skin := _toon(Color(0.86, 0.64, 0.5), ow)
+	var tunic := _toon(Color(0.32, 0.38, 0.2), ow)
+	var pants := _toon(Color(0.4, 0.34, 0.3), ow)
+	var boots := _toon(Color(0.4, 0.26, 0.17), ow)
+	var hair := _toon(Color(0.22, 0.13, 0.09), ow)
+	var cape := _toon(Color(0.74, 0.16, 0.16), ow)
+	var pack := _toon(Color(0.95, 0.58, 0.14), ow)
+	var sph := SphereMesh.new()
+	sph.radius = 0.27; sph.height = 0.54
+	_add_mesh(sph, skin, Vector3(0, 1.0, 0), root)
+	var hs := SphereMesh.new()
+	hs.radius = 0.3; hs.height = 0.58
+	_add_mesh(hs, hair, Vector3(0, 1.06, 0.06), root)
+	var eye := SphereMesh.new()
+	eye.radius = 0.028; eye.height = 0.056
+	var eye_m := StandardMaterial3D.new()
+	eye_m.albedo_color = Color(0.1, 0.12, 0.25)
+	eye_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for sgn in [-1.0, 1.0]:
+		_add_mesh(eye, eye_m, Vector3(sgn * 0.1, 0.98, -0.245), root)
+	var body := CapsuleMesh.new()
+	body.radius = 0.19; body.height = 0.5
+	_add_mesh(body, tunic, Vector3(0, 0.55, 0), root)
+	var leg := CapsuleMesh.new()
+	leg.radius = 0.08; leg.height = 0.36
+	var bt := CapsuleMesh.new()
+	bt.radius = 0.095; bt.height = 0.2
+	for sgn in [-1.0, 1.0]:
+		_add_mesh(leg, pants, Vector3(sgn * 0.09, 0.22, 0), root)
+		_add_mesh(bt, boots, Vector3(sgn * 0.09, 0.08, -0.02), root)
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.46, 0.5, 0.05)
+	var cp := _add_mesh(cm, cape, Vector3(0, 0.62, 0.17), root)
+	cp.rotation.x = 0.12
+	var pk := CapsuleMesh.new()
+	pk.radius = 0.15; pk.height = 0.52
+	var pkm := _add_mesh(pk, pack, Vector3(0, 0.62, 0.3), root)
+	pkm.rotation.x = 0.1
+	var gl := BoxMesh.new()
+	gl.size = Vector3(0.07, 0.09, 0.03)
+	_add_mesh(gl, Toon.glow(Color(0.3, 0.8, 1.0), 3.0), Vector3(0, 0.45, 0.45), root)
+	return root
+
+# ------------------------------------------------------------------ terrain
+func _hfn(x: float, z: float) -> float:
+	var base := _nz.get_noise_2d(x * 0.011, z * 0.011) * 7.0 + _nz.get_noise_2d(x * 0.04 + 40.0, z * 0.04) * 1.2 + 3.0
+	# the lake basin
+	var d := Vector2(x - 55.0, z + 60.0).length()
+	base -= 11.0 * smoothstep(1.0, 0.0, d / 62.0)
+	# mountains: ridged, rising with distance
+	var r := Vector2(x, z).length()
+	var m := smoothstep(230.0, 700.0, r)
+	var ridge := 1.0 - absf(_nz.get_noise_2d(x * 0.0035 + 90.0, z * 0.0035))
+	ridge = ridge * ridge
+	base += m * (ridge * 520.0 + 90.0) * (0.55 + 0.45 * _nz.get_noise_2d(x * 0.0012, z * 0.0012 + 10.0))
+	return base
+
+func _gh(x: float, z: float) -> float:
+	return _hfn(x, z)
+
+func _terrain_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode diffuse_toon, specular_disabled;
+varying vec3 wpos;
+varying vec3 wn;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+}
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	vec2 p = wpos.xz;
+	float n1 = vnoise(p * 0.18) * 0.55 + vnoise(p * 0.55) * 0.3 + vnoise(p * 1.7) * 0.15;
+	float s = floor(n1 * 5.0) / 4.0;
+	vec3 g_dark = vec3(0.27, 0.5, 0.12);
+	vec3 g_mid = vec3(0.45, 0.65, 0.17);
+	vec3 g_lite = vec3(0.52, 0.68, 0.2);
+	vec3 grass = mix(mix(g_dark, g_mid, clamp(s * 2.0, 0.0, 1.0)), g_lite, clamp(s * 2.0 - 1.0, 0.0, 1.0));
+	// warm flower/dry patches
+	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
+	grass = mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
+	float slope = 1.0 - wn.y;
+	float n2 = vnoise(vec2(wpos.x + wpos.z, wpos.y) * 0.4);
+	vec3 rock_lo = mix(vec3(0.62, 0.5, 0.38), vec3(0.8, 0.68, 0.5), floor(n2 * 3.0) / 2.0);
+	vec3 rock_hi = mix(vec3(0.42, 0.5, 0.55), vec3(0.64, 0.72, 0.76), floor(n2 * 3.0) / 2.0);
+	vec3 rock = mix(rock_lo, rock_hi, smoothstep(60.0, 220.0, wpos.y));
+	vec3 col = mix(grass, rock, smoothstep(0.32, 0.5, slope + n2 * 0.08));
+	// pale snow-ish caps on the far peaks
+	col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(380.0, 470.0, wpos.y + n2 * 50.0) * smoothstep(0.2, 0.6, wn.y + 0.3));
+	// shoreline sand and the lake bed
+	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, wpos.y + 0.8)) * step(wpos.y, 0.6));
+	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, wpos.y)));
+	ALBEDO = col;
+	ROUGHNESS = 1.0;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> void:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var step := size / n
+	var hs := PackedFloat32Array()
+	hs.resize((n + 1) * (n + 1))
+	for j in n + 1:
+		for i in n + 1:
+			var x := cx - size * 0.5 + i * step
+			var z := cz - size * 0.5 + j * step
+			var h := _hfn(x, z)
+			if drop_inside > 0.0:
+				h -= 6.0 * (1.0 - smoothstep(drop_inside - 30.0, drop_inside, maxf(absf(x), absf(z))))
+			hs[j * (n + 1) + i] = h
+			verts.append(Vector3(x, h, z))
+	for j in n + 1:
+		for i in n + 1:
+			var hl := hs[j * (n + 1) + maxi(i - 1, 0)]
+			var hr := hs[j * (n + 1) + mini(i + 1, n)]
+			var hd := hs[maxi(j - 1, 0) * (n + 1) + i]
+			var hu := hs[mini(j + 1, n) * (n + 1) + i]
+			norms.append(Vector3(hl - hr, 2.0 * step, hd - hu).normalized())
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			var b := a + 1
+			var c := a + (n + 1)
+			var d := c + 1
+			idx.append_array([a, b, c, b, d, c])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
+
+func _water() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode specular_disabled, depth_draw_always;
+varying vec3 wpos;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+}
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	float t = TIME * 0.06;
+	float n = vnoise(wpos.xz * 0.35 + vec2(t, -t)) * 0.6 + vnoise(wpos.xz * 1.1 - vec2(t * 2.0, 0.0)) * 0.4;
+	float fres = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.0);
+	vec3 deep = vec3(0.1, 0.45, 0.8);
+	vec3 shallow = vec3(0.35, 0.75, 0.9);
+	vec3 sky = vec3(0.75, 0.88, 1.0);
+	vec3 col = mix(deep, shallow, n * 0.7);
+	col = mix(col, sky, fres * 0.8);
+	// painted highlight streaks
+	col += vec3(0.5) * step(0.8, vnoise(vec2(wpos.x * 0.6, wpos.z * 3.0) + t * 4.0)) * 0.35;
+	ALBEDO = col;
+	ALPHA = 0.93;
+	ROUGHNESS = 0.2;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(3000, 3000)
+	_add_mesh(pm, m, Vector3(0, WATER_Y, 0))
+
+# ------------------------------------------------------------------ vista
+func _pine(pos: Vector3, h: float, rng: RandomNumberGenerator) -> void:
+	var tr := CylinderMesh.new()
+	tr.top_radius = 0.12 * h * 0.1
+	tr.bottom_radius = 0.22 * h * 0.1
+	tr.height = h * 0.3
+	_add_mesh(tr, _toon(Color(0.42, 0.28, 0.16)), pos + Vector3(0, h * 0.15, 0))
+	var col_a := Color(0.3, 0.55, 0.14).lerp(Color(0.42, 0.62, 0.16), rng.randf())
+	var layers := 6
+	for k in layers:
+		var f := float(k) / layers
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = lerpf(h * 0.26, h * 0.07, f)
+		cone.height = h * 0.26
+		cone.radial_segments = 9
+		cone.rings = 1
+		var mat := _toon(col_a.lerp(Color(0.62, 0.78, 0.22), f * 0.55), 0.0)
+		var mi := _add_mesh(cone, mat, pos + Vector3(0, h * (0.2 + f * 0.62), 0))
+		mi.rotation.y = rng.randf() * TAU
+
+func _orb(pos: Vector3, r: float) -> void:
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2.0
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.4, 0.8, 1.0, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.emission_enabled = true
+	m.emission = Color(0.3, 0.7, 1.0)
+	m.emission_energy_multiplier = 1.6
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_add_mesh(s, m, pos)
+
+func _tower(pos: Vector3, r: float, h: float) -> void:
+	var mat := _rock_mat(Color(0.74, 0.62, 0.44), Color(0.62, 0.48, 0.32), Color(0.82, 0.7, 0.52), 0.0, 1.0, 0.35)
+	var body := CylinderMesh.new()
+	body.top_radius = r
+	body.bottom_radius = r * 1.05
+	body.height = h
+	body.radial_segments = 8
+	_add_mesh(body, mat, pos + Vector3(0, h * 0.5 - 2.0, 0))
+	# battlement lip and merlons
+	var lip := CylinderMesh.new()
+	lip.top_radius = r * 1.12
+	lip.bottom_radius = r * 1.0
+	lip.height = 1.6
+	lip.radial_segments = 8
+	_add_mesh(lip, mat, pos + Vector3(0, h - 2.0 + 0.8, 0))
+	for k in 8:
+		var a := TAU * k / 8.0 + PI / 8.0
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.8, 2.2, 1.8)
+		_add_mesh(bm, mat, pos + Vector3(cos(a) * r * 1.02, h - 2.0 + 2.5, sin(a) * r * 1.02), null, Vector3(0, -a, 0))
+		# corner buttress
+		var bt := BoxMesh.new()
+		bt.size = Vector3(1.4, h * 0.9, 1.4)
+		_add_mesh(bt, mat, pos + Vector3(cos(a) * r * 1.0, h * 0.45 - 2.0, sin(a) * r * 1.0), null, Vector3(0, -a, 0))
+
+func _pavilion(pos: Vector3, r: float) -> void:
+	var stone := _rock_mat(Color(0.88, 0.74, 0.52), Color(0.76, 0.6, 0.4), Color(0.95, 0.84, 0.62), 0.0, 1.0, 0.4)
+	var base := CylinderMesh.new()
+	base.top_radius = r
+	base.bottom_radius = r * 1.1
+	base.height = 3.0
+	base.radial_segments = 20
+	_add_mesh(base, stone, pos + Vector3(0, 1.5, 0))
+	var dome := SphereMesh.new()
+	dome.radius = r * 1.05
+	dome.height = r * 2.1
+	var dm := _rock_mat(Color(0.52, 0.66, 0.34), Color(0.42, 0.56, 0.3), Color(0.66, 0.78, 0.44), 0.0, 0.0, 0.5)
+	var dmi := _add_mesh(dome, dm, pos + Vector3(0, 3.0, 0))
+	dmi.scale = Vector3(1, 0.62, 1)
+	var rim := CylinderMesh.new()
+	rim.top_radius = r * 1.12
+	rim.bottom_radius = r * 1.12
+	rim.height = 0.7
+	rim.radial_segments = 20
+	_add_mesh(rim, stone, pos + Vector3(0, 3.1, 0))
+
+func _build_vista() -> void:
+	_grid(0.0, 0.0, 200.0, 200, 0.0)
+	_grid(0.0, 0.0, 3200.0, 160, 100.0)
+	_water()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	# pines
+	for i in 170:
+		var x := rng.randf_range(-190.0, 190.0)
+		var z := rng.randf_range(-190.0, 190.0)
+		var h := _gh(x, z)
+		if h < 0.2 or Vector2(x - 28.0, z + 30.0).length() < 16.0 or Vector2(x, z - 56.0).length() < 14.0:
+			continue
+		var sl := absf(_gh(x + 2.0, z) - _gh(x - 2.0, z)) / 4.0
+		if sl > 0.5:
+			continue
+		_pine(Vector3(x, h - 0.2, z), rng.randf_range(7.0, 15.0), rng)
+	# broadleaf trees
+	for i in 10:
+		var x := rng.randf_range(-90.0, 90.0)
+		var z := rng.randf_range(-90.0, 60.0)
+		var h := _gh(x, z)
+		if h < 0.5 or Vector2(x - 28.0, z + 30.0).length() < 14.0:
+			continue
+		var tr := CylinderMesh.new()
+		tr.top_radius = 0.25
+		tr.bottom_radius = 0.45
+		tr.height = 4.0
+		_add_mesh(tr, _toon(Color(0.4, 0.27, 0.16)), Vector3(x, h + 1.8, z))
+		_leaves(Vector3(x, h + 5.4, z), Vector3(3.6, 2.8, 3.6), 220, Color(0.28, 0.52, 0.12), Color(0.7, 0.82, 0.2), 1.1, null, false, 100 + i)
+	# the sandstone tower and its pavilions
+	var tp := Vector3(28.0, _gh(28.0, -30.0), -30.0)
+	_tower(tp, 7.0, 26.0)
+	_pavilion(Vector3(-10.0, _gh(-10.0, 38.0) - 1.0, 38.0), 4.5)
+	_pavilion(Vector3(16.0, _gh(16.0, 34.0) - 1.0, 34.0), 4.5)
+	# big foreground pillars that frame the view
+	var pm := _rock_mat(Color(0.76, 0.58, 0.36), Color(0.64, 0.46, 0.28), Color(0.82, 0.68, 0.46), 0.0, 1.0, 0.3)
+	for sgn in [-1.0, 1.0]:
+		var pc := CylinderMesh.new()
+		pc.top_radius = 4.5
+		pc.bottom_radius = 4.8
+		pc.height = 40.0
+		pc.radial_segments = 14
+		var px: float = sgn * 15.0
+		_add_mesh(pc, pm, Vector3(px, _gh(px, 52.0) + 14.0, 52.0))
+		var cap := CylinderMesh.new()
+		cap.top_radius = 5.6
+		cap.bottom_radius = 5.0
+		cap.height = 2.2
+		cap.radial_segments = 14
+		_add_mesh(cap, pm, Vector3(px, _gh(px, 52.0) + 34.5, 52.0))
+	# bushes, orbs
+	for i in 14:
+		var x := rng.randf_range(-70.0, 70.0)
+		var z := rng.randf_range(-40.0, 70.0)
+		var h := _gh(x, z)
+		if h > 0.3:
+			_leaves(Vector3(x, h + 0.8, z), Vector3(1.6, 1.0, 1.6), 70, Color(0.2, 0.45, 0.1), Color(0.5, 0.72, 0.18), 0.55, null, false, 300 + i)
+	_orb(tp + Vector3(-9, 14, 6), 1.3)
+	_orb(tp + Vector3(-22, 6, 14), 1.0)
+	_orb(tp + Vector3(-40, 9, 26), 1.6)
+	_orb(tp + Vector3(5, 9, 30), 0.9)
+	_grass_blades(rng)
+
+func _grass_blades(rng: RandomNumberGenerator) -> void:
+	# thin painted blades, only near where you stand
+	var tri := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.045, 0, 0), Vector3(0.045, 0, 0), Vector3(0.0, 0.62, 0)])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0.5, 1)])
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0)])
+	tri.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, specular_disabled, diffuse_toon;
+void vertex() {
+	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float sway = sin(TIME * 1.6 + w.x * 0.6 + w.z * 0.4) * 0.08 * UV.y * UV.y;
+	VERTEX.x += sway;
+	NORMAL = vec3(0.0, 1.0, 0.0);
+}
+void fragment() {
+	vec3 lo = vec3(0.2, 0.42, 0.1);
+	vec3 hi = vec3(0.72, 0.85, 0.22);
+	ALBEDO = mix(lo, hi, UV.y) * COLOR.rgb;
+	ROUGHNESS = 1.0;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	var count := 38000
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = tri
+	mm.instance_count = count
+	var n := 0
+	var tries := 0
+	while n < count and tries < count * 3:
+		tries += 1
+		var x := rng.randf_range(-45.0, 45.0)
+		var z := rng.randf_range(15.0, 85.0)
+		var h := _gh(x, z)
+		if h < 0.0:
+			continue
+		var sl := absf(_gh(x + 1.0, z) - _gh(x - 1.0, z)) / 2.0
+		if sl > 0.45:
+			continue
+		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, rng.randf_range(-0.25, 0.25))) * Basis.from_scale(Vector3(1, rng.randf_range(0.6, 1.7), 1))
+		mm.set_instance_transform(n, Transform3D(b, Vector3(x, h - 0.02, z)))
+		var t := rng.randf_range(0.85, 1.1)
+		mm.set_instance_color(n, Color(t, t, t * rng.randf_range(0.85, 1.0)))
+		n += 1
+	mm.instance_count = n
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+# ------------------------------------------------------------------ gorge ledge
+func _build_gorge() -> void:
+	var O := GORGE_ORIGIN
+	var wall := _rock_mat(Color(0.68, 0.5, 0.34), Color(0.52, 0.37, 0.26), Color(0.78, 0.64, 0.46), 0.0, 0.0, 0.32)
+	var ledge := _rock_mat(Color(0.72, 0.68, 0.6), Color(0.56, 0.52, 0.46), Color(0.82, 0.8, 0.7), 0.9, 0.0, 0.5)
+	var sand := _rock_mat(Color(0.88, 0.7, 0.45), Color(0.78, 0.6, 0.38), Color(0.95, 0.82, 0.58), 0.2, 1.0, 0.8)
+	var floor_m := _rock_mat(Color(0.3, 0.5, 0.13), Color(0.22, 0.4, 0.1), Color(0.5, 0.66, 0.18), 1.0, 0.0, 0.4)
+	# the ledge itself and the cliffs around it
+	_rock(Vector3(16, 2.4, 12), O + Vector3(0, -1.2, 0), ledge, 1.0, 0.07)
+	_rock(Vector3(34, 30, 9), O + Vector3(1, 13, -12), wall, 2.0, 0.06)
+	_rock(Vector3(10, 30, 26), O + Vector3(-19, 11, -4), wall, 3.0, 0.08)
+	_rock(Vector3(10, 34, 28), O + Vector3(19, 13, -6), wall, 4.0, 0.08)
+	_rock(Vector3(30, 8, 10), O + Vector3(-2, 24, -4), wall, 5.0, 0.08)
+	_rock(Vector3(6, 3.5, 5), O + Vector3(-7.5, -2.2, 3), ledge, 6.0, 0.1)
+	_rock(Vector3(5, 2.2, 4), O + Vector3(8.5, -2.4, 2.5), ledge, 7.0, 0.1)
+	# lower floor, mossy and green
+	_rock(Vector3(120, 4, 120), O + Vector3(0, -17, 20), floor_m, 8.0, 0.02)
+	# the ruined pillar and the pots
+	_rock(Vector3(1.6, 3.4, 1.3), O + Vector3(5.2, 1.7, -6.2), sand, 9.0, 0.09, 0.1)
+	_rock(Vector3(2.2, 0.6, 1.8), O + Vector3(5.2, 0.3, -6.1), sand, 10.0, 0.06, 0.1)
+	_pot(O + Vector3(3.0, 0.0, -5.0), 1.5, 0.9, 0.4)
+	_pot(O + Vector3(1.45, 0.0, -4.7), 1.2, 0.85, 1.2)
+	_pot(O + Vector3(4.3, 0.0, -3.7), 1.15, 0.8, 2.4)
+	# bush and hanging greenery
+	_leaves(O + Vector3(-1.2, 1.2, -5.6), Vector3(2.6, 1.7, 1.6), 150, Color(0.15, 0.4, 0.08), Color(0.45, 0.68, 0.14), 0.7, null, false, 41)
+	_leaves(O + Vector3(-9.5, 8.0, -7.3), Vector3(4.5, 5.0, 1.0), 260, Color(0.3, 0.5, 0.1), Color(0.68, 0.78, 0.18), 0.65, null, true, 42)
+	_leaves(O + Vector3(10.0, 16.0, -7.0), Vector3(4.0, 3.0, 1.0), 120, Color(0.3, 0.5, 0.1), Color(0.68, 0.78, 0.18), 0.65, null, true, 43)
+	_leaves(O + Vector3(-8.5, 0.2, 3.5), Vector3(2.8, 0.5, 2.0), 60, Color(0.3, 0.52, 0.1), Color(0.6, 0.74, 0.16), 0.5, null, false, 44)
+	# the hero
+	_hero(O + Vector3(2.4, 0.0, 0.4), PI)
+	_light_shafts(O)
+
+func _light_shafts(O: Vector3) -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+void fragment() {
+	float edge = smoothstep(0.0, 0.5, UV.x) * (1.0 - smoothstep(0.5, 1.0, UV.x));
+	float fall = smoothstep(0.0, 0.2, UV.y) * (1.0 - smoothstep(0.4, 1.0, UV.y));
+	ALBEDO = vec3(1.0, 0.85, 0.5) * edge * fall * 0.16;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	for k in 3:
+		var q := QuadMesh.new()
+		q.size = Vector2(2.4 + k * 1.2, 24.0)
+		var mi := _add_mesh(q, m, O + Vector3(-6.0 + k * 5.0, 9.0, -3.0 - k * 2.0))
+		mi.rotation = Vector3(0.0, 0.5 * k, 0.45)
+
+# ------------------------------------------------------------------ views and fly cam
+func _setup_views() -> void:
+	var O := GORGE_ORIGIN
+	var vgh := _gh(0.0, 78.0)
+	_views = {
+		"ledge_a": [O + Vector3(2.2, 7.5, 3.6), O + Vector3(2.4, 0.4, -1.2), "gorge"],
+		"ledge_b": [O + Vector3(0.6, 2.6, 5.0), O + Vector3(2.6, 1.0, -3.0), "gorge"],
+		"vista_a": [Vector3(0, vgh + 21.0, 82.0), Vector3(20, vgh + 11.0, -40.0), "vista"],
+		"vista_b": [Vector3(-12, _gh(-12.0, 20.0) + 2.4, 20.0), Vector3(40, 5.0, -50.0), "vista"],
+		"meadow": [Vector3(10, _gh(10.0, 70.0) + 1.6, 70.0), Vector3(30, _gh(10.0, 70.0) + 2.5, -10.0), "vista"],
+	}
+
+func _goto(name: String) -> void:
+	var v: Array = _views[name]
+	_set_env(v[2])
+	cam.global_position = v[0]
+	cam.look_at(v[1], Vector3.UP)
+	_yaw = cam.rotation.y
+	_pitch = cam.rotation.x
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var names := ["vista_a", "vista_b", "meadow", "ledge_a", "ledge_b"]
+		var i: int = event.keycode - KEY_1
+		if i >= 0 and i < names.size():
+			_goto(names[i])
+		elif event.keycode == KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseButton and event.pressed:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_yaw -= event.relative.x * 0.0025
+		_pitch = clampf(_pitch - event.relative.y * 0.0025, -1.5, 1.5)
+		cam.rotation = Vector3(_pitch, _yaw, 0.0)
+
+func _process(dt: float) -> void:
+	var v := Vector3.ZERO
+	if Input.is_key_pressed(KEY_W): v.z -= 1.0
+	if Input.is_key_pressed(KEY_S): v.z += 1.0
+	if Input.is_key_pressed(KEY_A): v.x -= 1.0
+	if Input.is_key_pressed(KEY_D): v.x += 1.0
+	if Input.is_key_pressed(KEY_E): v.y += 1.0
+	if Input.is_key_pressed(KEY_Q): v.y -= 1.0
+	if v != Vector3.ZERO:
+		var sp := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 8.0
+		cam.global_position += cam.global_transform.basis * v.normalized() * sp * dt
