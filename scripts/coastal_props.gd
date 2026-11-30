@@ -75,13 +75,17 @@ static func apply(root: Node) -> void:
 		if ps == null:
 			continue
 		var inst: Node3D = ps.instantiate()
-		var found := inst.find_child(bits[2], true, false) as Node3D
+		# a part name ending in _ORIGIN keeps the model's own origin (so pipe joints line up exactly)
+		var keep_origin := bits[2].ends_with("_ORIGIN")
+		var part_name := bits[2].trim_suffix("_ORIGIN")
+		var found := inst.find_child(part_name, true, false) as Node3D
 		if found == null:
 			inst.free()
 			continue
 		inst = _isolate(inst, found)
 		var bb := _aabb(inst)
-		inst.position = -(bb.position + bb.size / 2)
+		if not keep_origin:
+			inst.position = -(bb.position + bb.size / 2)
 		var holder := Node3D.new()
 		holder.add_child(inst)
 		n.add_child(holder)

@@ -618,16 +618,17 @@ def gutter(x0, y0, x1, y1, z):
         t = (i + 0.5) / n
         kit("modular_metal_gutter", "modular_metal_gutter", (x0 + d.x * t, y0 + d.y * t, z), ang, False, (L / n / 1.51, 1, 1))
 
-def downspout(x, y, z_top, z_bottom, nx, ny):
-    """Real downspout: gutter outlet, straight pipe sections and an elbow that throws the water out
-    toward a barrel or pool (Poly Haven gutter kit)."""
-    off = 0.14
-    cx, cy = x + nx * off, y + ny * off
-    ang = math.atan2(ny, nx)
-    L = (z_top - 0.2) - (z_bottom + 0.35)
-    kit("modular_metal_gutter", "modular_metal_gutter_outlet", (cx, cy, z_top - 0.1), ang, False)
-    kit("modular_metal_gutter", "modular_metal_gutter_section", (cx, cy, z_bottom + 0.35 + L / 2), ang, False, (1, L / 1.0, 1))
-    kit("modular_metal_gutter", "modular_metal_gutter_bend", (cx + nx * 0.1, cy + ny * 0.1, z_bottom + 0.17), ang - math.pi, True)
+def downspout(x, y, z_gutter, z_bottom, nx, ny):
+    """Real downspout (Poly Haven gutter kit) hanging from the gutter at (x, y): the outlet sits on the
+    gutter's channel centre, straight sections run down to an elbow that discharges outward (nx, ny).
+    Parts are placed by their own origins so every joint meets exactly. (x, y) is the pipe axis."""
+    G = "modular_metal_gutter"
+    ang = math.atan2(-nx, ny)                    # discharge direction (native +z) -> (nx, ny)
+    kit(G, G + "_outlet_ORIGIN", (x, y, z_gutter), ang, False)
+    top = z_gutter - 0.27 + 0.02                 # underside of the outlet
+    L = top - z_bottom
+    kit(G, G + "_section_ORIGIN", (x, y, z_bottom), ang, False, (1, L / 1.0, 1))
+    kit(G, G + "_bend_ORIGIN", (x, y, z_bottom), ang, False)
 
 def kit(model, part, pos, rotz=0.0, flip=False, scale_g=(1.0, 1.0, 1.0)):
     """Place one real modelled part from a Poly Haven kit. pos is the part's centre; scale_g is the
@@ -1265,18 +1266,18 @@ def build_layered(rng_seed=3):
     pot(-1.5, 1.2, 2 * H); pot(-0.8, 0.6, 2 * H, 0.22, 0.35)
     # drain grate and downspout from this terrace down to the east terrace
     D.box((1.0, 0.9, 2 * H + 0.01), (0.5, 0.3, 0.02), "metal")
-    downspout(2.0, 0.9, 2 * H - 0.2, H + 1.1, 1, 0)
-    barrel(2.5, 0.9, H, 0.36, 1.05, (0, -1))
-    gutter(2.0, 0.1, 2.0, 1.7, 2 * H - 0.1)
+    downspout(2.25, 0.9, 2 * H - 0.1, H + 1.5, 1, 0)
+    barrel(2.59, 0.9, H, 0.36, 1.05, (0, -1))
+    gutter(2.25, 0.1, 2.25, 1.7, 2 * H - 0.1)
     # --- main roof (floor 3 level): gutter on the low (west) edge + downspout, solar + fans ----------
-    gutter(-6.15, -4.0, -6.15, 4.0, 3 * H - 0.14)
-    downspout(-6.1, 3.85, 3 * H - 0.2, 1.1, -1, 0)
-    barrel(-6.52, 3.85, 0.0, 0.45, 1.05, (0, -1))
+    gutter(-6.25, -4.0, -6.25, 4.0, 3 * H - 0.14)
+    downspout(-6.25, 3.85, 3 * H - 0.14, 1.5, -1, 0)
+    barrel(-6.59, 3.85, 0.0, 0.45, 1.05, (0, -1))
     # east terrace roof water: gutter on its east edge, one downspout into a barrel, one into a rain pool
-    gutter(6.2, -3.9, 6.2, 3.9, H - 0.1)
-    downspout(6.2, -3.6, H - 0.2, 1.1, 1, 0)
-    barrel(6.62, -3.6, 0.0, 0.45, 1.05, (0, -1))
-    downspout(6.2, 3.4, H - 0.2, 0.75, 1, 0)
+    gutter(6.25, -3.9, 6.25, 3.9, H - 0.1)
+    downspout(6.25, -3.6, H - 0.1, 1.5, 1, 0)
+    barrel(6.59, -3.6, 0.0, 0.45, 1.05, (0, -1))
+    downspout(6.25, 3.4, H - 0.1, 1.0, 1, 0)
     garden_pond(8.7, 3.2, 1.5, 1.05)
     solar_fan_set(-4.0, -2.4, 3 * H - 0.12, panels=3)
     greenhouse(-3.8, 2.4, 3 * H - 0.12, 3.2, 2.2, 2.0, "s")

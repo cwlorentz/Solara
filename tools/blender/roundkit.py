@@ -245,8 +245,8 @@ def build_tower(floors=5, R=3.6, seed=11):
     # rain: ring of three downspouts into barrels, one into a garden pond
     for k, ang in enumerate((math.radians(90), math.radians(200), math.radians(330))):
         nx, ny = math.cos(ang), math.sin(ang)
-        mk.downspout(cx + (R + 0.04) * nx, cy + (R + 0.04) * ny, top - 0.1, 1.1, nx, ny)
-        mk.barrel(cx + (R + 0.62) * nx, cy + (R + 0.62) * ny, 0.0, 0.42, 1.05, (0, -1))
+        mk.downspout(cx + (R + 0.1) * nx, cy + (R + 0.1) * ny, top - 0.1, 1.5, nx, ny)
+        mk.barrel(cx + (R + 0.5) * nx, cy + (R + 0.5) * ny, 0.0, 0.42, 1.05, (0, -1))
     mk.garden_pond(cx + 6.5, cy - 1.0, 1.5, 1.05)
     # vines between windows (angles halfway between window centres) and window planters
     for f in range(floors):
@@ -327,8 +327,8 @@ def build_dome_house(seed=21):
     # --- water: a downspout from the terrace edge into a barrel, and a garden pond in front of the door
     for ang in (math.radians(100), math.radians(235)):
         nx, ny = math.cos(ang), math.sin(ang)
-        mk.downspout(cx + (R + 0.06) * nx, cy + (R + 0.06) * ny, H - 0.1, 1.1, nx, ny)
-        mk.barrel(cx + (R + 0.66) * nx, cy + (R + 0.66) * ny, 0.0, 0.42, 1.05, (0, -1))
+        mk.downspout(cx + (R + 0.1) * nx, cy + (R + 0.1) * ny, H - 0.1, 1.5, nx, ny)
+        mk.barrel(cx + (R + 0.5) * nx, cy + (R + 0.5) * ny, 0.0, 0.42, 1.05, (0, -1))
     mk.garden_pond(5.8, -4.2, 1.6, 1.1)
     # vines and planters on the main wall and the satellite
     for k in range(12):
