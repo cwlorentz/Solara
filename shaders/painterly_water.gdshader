@@ -23,11 +23,11 @@ uniform vec3 absorb = vec3(0.55, 0.16, 0.09);                      // per metre:
 uniform vec3 foam_col : source_color = vec3(0.95, 0.98, 0.96);
 uniform vec3 sky_col : source_color = vec3(0.6, 0.78, 0.95);
 uniform float glint = 1.0;
-uniform float wave_strength = 0.9;
+uniform float wave_strength = 0.1;      // ripple detail: 0.1 = glassy, 0.9 = breezy
 uniform float foam_width = 0.7;
 uniform float refraction = 0.06;
-uniform float parallax = 0.35;       // how deep the ripple troughs look (metres of apparent depth)
-uniform float wave_height_scale = 0.5;
+uniform float parallax = 0.1;       // how deep the ripple troughs look (metres of apparent depth)
+uniform float wave_height_scale = 0.07; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
@@ -104,9 +104,9 @@ void fragment() {
 	// --- reflection of the real scenery, strength by Fresnel
 	float cosv = clamp(dot(n_v, normalize(VIEW)), 0.0, 1.0);
 	float fresnel = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
-	vec2 rf = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n_v.xy * 0.04 * fade * vec2(1.0, -1.0);
+	vec2 rf = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n_v.xy * 0.015 * fade * vec2(1.0, -1.0);
 	vec3 refl = mix(sky_col, texture(reflect_tex, clamp(rf, vec2(0.002), vec2(0.998))).rgb, use_reflection);
-	float F = clamp(fresnel * 1.15 + 0.03, 0.0, 0.95);
+	float F = clamp(fresnel * 1.2 + 0.06, 0.0, 0.97);
 
 	// --- thin, soft shoreline foam
 	float fn = texture(foam_tex, p * 0.28 + vec2(0.0, t * 0.012)).r;
