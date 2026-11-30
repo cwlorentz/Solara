@@ -38,6 +38,8 @@ func base_h(x: float, z: float) -> float:
 			h += gauss(x, z, -110.0, 55.0, 12.0, 24.0) + ridge_noise(x, z)
 		"d", "e":
 			h = gorge_h(x, z)
+		"f":
+			h = coast_h(x, z)
 		"c":
 			# a broad plateau that eases down to the sea, hills behind it
 			var plateau: float = 9.0 * (1.0 - smooth(5.0, 62.0, x))
@@ -45,6 +47,54 @@ func base_h(x: float, z: float) -> float:
 			h = plateau + back + 0.6 * ridge_noise(x, z)
 			h = lerpf(h, -1.5, smooth(70.0, 84.0, x))
 	return h
+
+# ---------- concept f: a peninsula city, ocean on several sides, harbour bay on the east ----------
+const BOWL := Vector2(-8.0, 4.0)
+
+func coast_s(x: float, z: float) -> float:
+	var dx: float = (x + 28.0) / 100.0
+	var dz: float = z / 74.0
+	var d: float = sqrt(dx * dx + dz * dz)
+	var th: float = atan2(dz, dx)
+	var cd: float = 1.0 + 0.10 * sin(3.0 * th + 1.0) + 0.07 * sin(5.0 * th + 2.0) + 0.04 * sin(9.0 * th + 0.5) + 0.03 * sin(13.0 * th)
+	var s: float = cd - d
+	s -= 0.5 * exp(-((x - 76.0) * (x - 76.0) / (2.0 * 17.0 * 17.0) + (z - 6.0) * (z - 6.0) / (2.0 * 22.0 * 22.0)))   # harbour bay
+	s -= 0.20 * exp(-((x + 20.0) * (x + 20.0) + (z - 78.0) * (z - 78.0)) / (2.0 * 13.0 * 13.0))                        # south cove
+	s -= 0.17 * exp(-((x + 72.0) * (x + 72.0) + (z + 66.0) * (z + 66.0)) / (2.0 * 10.0 * 10.0))                        # north inlet
+	s -= 0.16 * exp(-((x + 118.0) * (x + 118.0) + (z - 8.0) * (z - 8.0)) / (2.0 * 12.0 * 12.0))                        # west cove
+	s += 0.27 * exp(-((x - 30.0) * (x - 30.0) + (z + 64.0) * (z + 64.0)) / (2.0 * 10.0 * 10.0))                        # lighthouse headland
+	s += 0.12 * exp(-((x - 36.0) * (x - 36.0) + (z - 62.0) * (z - 62.0)) / (2.0 * 12.0 * 12.0))                        # south cape
+	s += 0.50 * exp(-((x - 92.0) * (x - 92.0) + (z + 58.0) * (z + 58.0)) / (2.0 * 6.0 * 6.0))                          # islet NE
+	s += 0.55 * exp(-((x + 128.0) * (x + 128.0) + (z - 66.0) * (z - 66.0)) / (2.0 * 7.0 * 7.0))                        # islet SW
+	return s
+
+func f_top(x: float, z: float) -> float:
+	var s := coast_s(x, z)
+	var t: float = 4.0 + 50.0 * smooth(0.05, 0.5, s)
+	t += gauss(x, z, -100.0, -40.0, 20.0, 20.0) + gauss(x, z, -95.0, 38.0, 11.0, 18.0) + gauss(x, z, 40.0, 56.0, 7.0, 14.0)
+	t -= gauss(x, z, -50.0, -68.0, 12.0, 16.0)          # north side valley
+	t += 2.5 * ridge_noise(x, z) * smooth(0.1, 0.4, s)
+	var mouth: float = smooth(-12.0, 8.0, x) * (1.0 - smooth(12.0, 30.0, absf(z - 6.0)))   # the amphitheatre opens onto the harbour
+	t = lerpf(t, 3.0, mouth)
+	t = maxf(t, 0.0)
+	var tt: float = t / 8.0
+	var fl: float = floorf(tt)
+	var terr: float = (fl + smooth(0.55, 1.0, tt - fl)) * 8.0
+	return lerpf(t, terr, smooth(0.07, 0.25, s))
+
+func coast_h(x: float, z: float) -> float:
+	var s := coast_s(x, z)
+	var tp := f_top(x, z) + 0.8
+	var w: float = sqrt((x - BOWL.x) * (x - BOWL.x) + ((z - BOWL.y) / 0.9) * ((z - BOWL.y) / 0.9))
+	var u: float = smooth(14.0, 58.0, w)
+	var t: float = u * TIERS
+	var fl: float = floorf(t)
+	var u2: float = minf((fl + smooth(0.5, 1.0, t - fl)) / TIERS, 1.0)
+	var h: float = lerpf(2.2, tp, u2) if tp > 2.2 else tp
+	# the quay: a flat working apron beside the harbour
+	var q: float = (1.0 - smooth(9.0, 14.0, absf(x - 46.0))) * (1.0 - smooth(24.0, 32.0, absf(z - 6.0)))
+	h = lerpf(h, 1.3, q)
+	return lerpf(-2.5, h, smooth(-0.02, 0.05, s))
 
 const TIERS := 5
 const FLOOR_H := 1.5
@@ -94,6 +144,8 @@ func height(x: float, z: float) -> float:
 	var h := base_h(x, z) - carve(x, z)
 	# fade the map edges down to the surrounding meadow so there is no visible border
 	var e: float = maxf(smooth(Z1 - 30.0, Z1, absf(z)), smooth(X0 + 30.0, X0, x))
+	if concept == "f":
+		return lerpf(h, -2.5, maxf(e, smooth(X1 - 8.0, X1, x)))
 	return lerpf(h, -0.8, e)
 
 func _init() -> void:
@@ -104,6 +156,14 @@ func _init() -> void:
 	for ch in channels:
 		if not ch.has("bb"):
 			ch["bb"] = _bbox(ch.pts)
+	if concept == "f":
+		for pth in paths:
+			if not pth.has("bb"):
+				pth["bb"] = _bbox(pth.pts)
+	if args.size() > 2 and args[2] == "probe":
+		_probe()
+		quit()
+		return
 	_world()
 	var cam := Camera3D.new()
 	root.add_child(cam)
@@ -132,6 +192,8 @@ func _views() -> Array:
 			return [[Vector3(100, 26, 6), Vector3(-45, 26, 0)], [Vector3(75, 95, 85), Vector3(-45, 18, 0)], [Vector3(18, 20, 3), Vector3(-95, 32, -2)], [Vector3(-40, 260, 1), Vector3(-40, 0, 0)]]
 		"e":
 			return [[Vector3(100, 28, 6), Vector3(-20, 28, 0)], [Vector3(70, 95, 85), Vector3(-25, 18, 0)], [Vector3(30, 22, 3), Vector3(-45, 30, -2)], [Vector3(-30, 240, 1), Vector3(-30, 0, 0)]]
+		"f":
+			return [[Vector3(165, 80, 95), Vector3(-25, 8, -4)], [Vector3(112, 14, 38), Vector3(40, 6, 2)], [Vector3(-75, 52, 60), Vector3(40, 2, 0)], [Vector3(-200, 85, -125), Vector3(-30, 6, 15)], [Vector3(-30, 300, 1), Vector3(-30, 0, 0)]]
 		_:
 			return [[Vector3(110, 50, 70), Vector3(-25, 6, 0)], [Vector3(30, 14, 50), Vector3(-30, 9, 0)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
 
@@ -145,6 +207,8 @@ func _setup_channels() -> void:
 			aq_level = 17.0
 		"d", "e":
 			_setup_gorge_channels()
+		"f":
+			_setup_coast_channels()
 		_:
 			channels = [{"pts": _line([Vector2(-60, 0), Vector2(-10, 0), Vector2(20, 0), Vector2(46, 0), Vector2(76, 0)]), "w": 4.0, "depth": 1.1},
 				{"pts": _line([Vector2(-40, -24), Vector2(-10, -24), Vector2(20, -24), Vector2(52, -24), Vector2(76, -24)]), "w": 3.0, "depth": 1.0},
@@ -240,6 +304,45 @@ func _setup_gorge_channels() -> void:
 	for pth in paths:
 		pth["bb"] = _bbox(pth.pts)
 
+func _switch(a: Vector2, b: Vector2, amp: float, turns: float, w: float) -> Dictionary:
+	# a road that zig-zags down a slope between two points
+	var pts := []
+	var n := 90
+	var dirv := (b - a).normalized()
+	var nrm := Vector2(-dirv.y, dirv.x)
+	for i in n + 1:
+		var t := float(i) / n
+		var env: float = sin(t * PI) * 0.8 + 0.2
+		pts.append(a.lerp(b, t) + nrm * amp * env * sin(t * TAU * turns * 0.5))
+	return {"pts": pts, "w": w}
+
+func _setup_coast_channels() -> void:
+	# the great river: a mountain lake in the north-west, down through the amphitheatre, out into the harbour
+	var river := [Vector2(-98, -29), Vector2(-82, -16), Vector2(-62, -7), Vector2(-42, 0), Vector2(-22, 4), Vector2(0, 5), Vector2(22, 3), Vector2(44, 6), Vector2(62, 6)]
+	channels.append({"pts": _line(river), "w": 9.0, "depth": 1.8})
+	channels.append({"pts": _line([Vector2(-112, -34), Vector2(-100, -29)]), "w": 17.0, "depth": 2.5})            # head lake
+	channels.append({"pts": _line([Vector2(-52, -78), Vector2(-46, -58), Vector2(-34, -38), Vector2(-20, -18), Vector2(-14, 2)]), "w": 5.0, "depth": 1.5})   # north tributary
+	channels.append({"pts": _line([Vector2(-72, 52), Vector2(-48, 38), Vector2(-28, 22), Vector2(-14, 8)]), "w": 4.0, "depth": 1.4})                         # south tributary
+	# roads
+	paths.append(_switch(Vector2(-78, -50), Vector2(52, -2), 11.0, 11.0, 3.2))     # north road, rim to quay
+	paths.append(_switch(Vector2(-70, 52), Vector2(48, 22), 10.0, 9.0, 3.2))       # south road, rim to quay
+	paths.append({"pts": _line([Vector2(48, -16), Vector2(42, -34), Vector2(34, -50), Vector2(30, -62)]), "w": 2.6})          # coast road to the lighthouse
+	paths.append({"pts": _line([Vector2(48, 36), Vector2(44, 48), Vector2(38, 60)]), "w": 2.6})                              # coast road to the south cape
+	# stairs: straight and steep from the amphitheatre floor to the rim
+	for tgt in [Vector2(-8, -56), Vector2(-8, 60), Vector2(-62, 4), Vector2(-40, -45), Vector2(-40, 50)]:
+		paths.append({"pts": _line([BOWL + Vector2(0, 0), tgt]), "w": 2.0})
+
+func _probe() -> void:
+	for pt in [Vector2(-8, 4), Vector2(-60, 4), Vector2(-100, -29), Vector2(46, 6), Vector2(60, 6), Vector2(30, -62), Vector2(-50, -62), Vector2(-20, -62), Vector2(-90, -62), Vector2(40, 56), Vector2(0, -40), Vector2(0, 45), Vector2(-60, -40), Vector2(-60, 45), Vector2(75, 6), Vector2(100, 0)]:
+		print("h", pt, " = ", snappedf(height(pt.x, pt.y), 0.1), "  s=", snappedf(coast_s(pt.x, pt.y), 0.01))
+	print("row z=-62: ")
+	var x := -110.0
+	var line := ""
+	while x <= 40.0:
+		line += " %d:%.0f" % [int(x), height(x, -62.0)]
+		x += 10.0
+	print(line)
+
 func _line(p: Array) -> Array:
 	# densify a polyline with a smooth curve (Catmull-Rom)
 	var out := []
@@ -290,7 +393,12 @@ func _world() -> void:
 	_sea()
 	_water_channels()
 	_aqueduct()
-	if concept == "d" or concept == "e":
+	if concept == "f":
+		_paths_mesh()
+		_gorge_city()
+		_bridges_f()
+		_harbour()
+	elif concept == "d" or concept == "e":
 		_paths_mesh()
 		_gorge_city()
 		_bridges()
@@ -320,8 +428,13 @@ func _terrain() -> void:
 			var slope := Vector2(hx, hz).length() / (2.0 * dx)
 			var n := 0.5 + 0.5 * sin(x * 0.11 + sin(z * 0.07) * 2.0) * cos(z * 0.09 + 1.0)
 			var c := Color(0.13, 0.32, 0.06).lerp(Color(0.26, 0.42, 0.08), n)
-			if h < 1.4 and x > 35.0:
+			if h < 1.4 and (x > 35.0 or concept == "f"):
 				c = c.lerp(Color(0.5, 0.45, 0.3), smooth(1.4, -0.2, h))
+			if concept == "f":
+				if h < -0.2:
+					c = c.lerp(Color(0.12, 0.34, 0.38), smooth(-0.3, -2.4, h))
+				if absf(x - 46.0) < 11.0 and absf(z - 6.0) < 27.0 and h > 1.0 and h < 1.6:
+					c = Color(0.42, 0.4, 0.37)   # quay paving
 			c = c.lerp(Color(0.46, 0.39, 0.3), smooth(0.7, 1.4, slope))
 			cols[j * N + i] = c
 	for j in N - 1:
@@ -348,6 +461,11 @@ func _sea() -> void:
 	mi.mesh = pm
 	mi.material_override = _water_mat()
 	mi.position = Vector3(1200.0 + 66.0, -0.5, 0)
+	if concept == "f":
+		pm.size = Vector2(3200, 3200)
+		mi.position = Vector3(0, -0.5, 0)
+		root.add_child(mi)
+		return
 	root.add_child(mi)
 	# far meadow behind
 	var far := MeshInstance3D.new()
@@ -421,6 +539,9 @@ func _aqueduct() -> void:
 	if concept == "b":
 		a = Vector3(-84.0, aq_level, -18.0)
 		b = Vector3(-30.0, aq_level, 22.0)
+	elif concept == "f":
+		a = Vector3(-66.0, 14.5, -63.0)
+		b = Vector3(-18.0, 14.5, -63.0)
 	else:
 		a = Vector3(-110.0, aq_level, 0.0)
 		b = Vector3(-60.0, aq_level, 0.0)
@@ -639,14 +760,14 @@ func _gorge_city() -> void:
 	cyl.height = 1.0
 	var count := 0
 	var x := X0 + 14.0
-	while x < 62.0:
+	while x < (110.0 if concept == "f" else 62.0):
 		var z := Z0 + 12.0
 		while z < Z1 - 12.0:
 			var jx := x + randf_range(-2.0, 2.0)
 			var jz := z + randf_range(-2.0, 2.0)
 			z += 5.0
 			var h := height(jx, jz)
-			if h < 3.5 or absf(carve(jx, jz)) > 0.05 or _near_net(jx, jz, 2.2):
+			if h < (4.5 if concept == "f" else 3.5) or absf(carve(jx, jz)) > 0.05 or _near_net(jx, jz, 2.2):
 				continue
 			var sl: float = maxf(absf(height(jx + 3, jz) - h), absf(height(jx, jz + 3) - h)) / 3.0
 			if sl > 0.8 or randf() > 0.9:
@@ -747,3 +868,142 @@ func _bridges() -> void:
 		cs.add_child(poly)
 		cs.position = Vector3(bx, L - 0.5 + 1.0, (z0 + z1) * 0.5)
 		root.add_child(cs)
+
+func _mat(c: Color, rough := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = rough
+	return m
+
+func _box(pos: Vector3, size: Vector3, m: Material, yaw := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = m
+	mi.position = pos
+	mi.rotation.y = yaw
+	root.add_child(mi)
+	return mi
+
+func _bridges_f() -> void:
+	# viaducts across the amphitheatre between opposite rim ledges
+	var made := 0
+	for spec in [[PI * 0.5, 9.0], [PI * 0.5 + 0.35, 17.0], [PI * 0.5 - 0.3, 25.0], [0.0, 12.0], [0.25, 20.0]]:
+		var ang: float = spec[0]
+		var lv: float = spec[1]
+		var dirv := Vector2(cos(ang), sin(ang))
+		var ends := []
+		for sg in [-1.0, 1.0]:
+			var r := 10.0
+			var found := -1.0
+			while r < 90.0:
+				var p: Vector2 = BOWL + dirv * sg * r
+				if height(p.x, p.y) >= lv:
+					found = r
+					break
+				r += 0.5
+			ends.append(found)
+		if ends[0] < 0.0 or ends[1] < 0.0:
+			continue
+		var A: Vector2 = BOWL - dirv * (ends[0] + 1.5)
+		var B: Vector2 = BOWL + dirv * (ends[1] + 1.5)
+		_bridge(A, B, lv + 0.4)
+		made += 1
+	print("bridges ", made)
+
+func _bridge(A: Vector2, B: Vector2, L: float) -> void:
+	var cream := _mat(Color(0.62, 0.56, 0.45))
+	var span := A.distance_to(B)
+	var d := (B - A).normalized()
+	var cs := CSGCombiner3D.new()
+	var deck := CSGBox3D.new()
+	deck.size = Vector3(3.2, 1.1, span)
+	deck.material = cream
+	cs.add_child(deck)
+	var hgt := L - 0.8
+	var wall := CSGBox3D.new()
+	wall.size = Vector3(2.6, hgt, span)
+	wall.position = Vector3(0, -hgt * 0.5 - 0.5, 0)
+	wall.material = cream
+	cs.add_child(wall)
+	var poly := CSGPolygon3D.new()
+	var pts := PackedVector2Array()
+	var a_h: float = span * 0.5 - 2.5
+	var b_v: float = maxf(hgt - 2.2, 2.0)
+	var bottom: float = -hgt - 0.5
+	pts.append(Vector2(-a_h, bottom - 1.0))
+	for i in range(0, 25):
+		var t := PI * float(i) / 24.0
+		pts.append(Vector2(-a_h * cos(t), bottom + b_v * sin(t)))
+	pts.append(Vector2(a_h, bottom - 1.0))
+	poly.polygon = pts
+	poly.depth = 6.0
+	poly.operation = CSGShape3D.OPERATION_SUBTRACTION
+	poly.rotation = Vector3(0, PI * 0.5, 0)
+	poly.position = Vector3(3.0, 0, 0)
+	cs.add_child(poly)
+	cs.position = Vector3((A.x + B.x) * 0.5, L, (A.y + B.y) * 0.5)
+	cs.rotation.y = atan2(d.x, d.y)
+	root.add_child(cs)
+
+func _harbour() -> void:
+	var stone := _mat(Color(0.4, 0.38, 0.34))
+	var plank := _mat(Color(0.34, 0.24, 0.15))
+	# quay apron slab reaching out over the water
+	_box(Vector3(52.0, 0.6, 6.0), Vector3(22.0, 1.4, 56.0), stone)
+	# piers
+	for pz in [-14.0, -2.0, 10.0, 22.0]:
+		_box(Vector3(66.0, 0.3, pz), Vector3(24.0, 0.8, 3.2), plank)
+	# ships moored between the piers, and one at anchor
+	var hulls := [Color(0.55, 0.12, 0.1), Color(0.12, 0.3, 0.4), Color(0.3, 0.3, 0.32), Color(0.5, 0.4, 0.15)]
+	var ship_spots := [Vector3(68.0, -0.1, -8.0), Vector3(70.0, -0.1, 4.0), Vector3(66.0, -0.1, 16.0), Vector3(96.0, -0.1, 8.0)]
+	var i := 0
+	for sp in ship_spots:
+		var big: float = 1.6 if i == 3 else 1.0
+		_box(sp, Vector3(20.0, 2.2, 5.0) * big, _mat(hulls[i % 4]))
+		_box(sp + Vector3(-4.0 * big, 2.4 * big, 0), Vector3(6.0, 3.0, 4.0) * big, _mat(Color(0.75, 0.72, 0.65)))
+		_box(sp + Vector3(2.0 * big, 3.5 * big, 0), Vector3(0.4, 7.0, 0.4) * big, _mat(Color(0.3, 0.2, 0.12)))
+		i += 1
+	# warehouses with golden roofs
+	for k in 4:
+		var wz := -16.0 + k * 13.0
+		_box(Vector3(40.0, 3.2, wz), Vector3(9.0, 4.0, 9.0), _mat(Color(0.6, 0.5, 0.38)))
+		_box(Vector3(40.0, 5.6, wz), Vector3(9.6, 1.0, 9.6), _mat(Color(0.5, 0.2, 0.12)))
+	# container stacks
+	var cols := [Color(0.6, 0.2, 0.15), Color(0.15, 0.4, 0.5), Color(0.55, 0.45, 0.12), Color(0.2, 0.45, 0.25)]
+	seed(3)
+	for k in 14:
+		var cx := 50.0 + randf() * 5.0
+		var cz := -20.0 + randf() * 52.0
+		for lv in 1 + randi() % 3:
+			_box(Vector3(cx, 2.4 + lv * 2.4, cz), Vector3(6.0, 2.4, 2.5), _mat(cols[randi() % 4]))
+	# cranes
+	for cz in [-8.0, 4.0, 16.0]:
+		var cm := _mat(Color(0.7, 0.35, 0.1))
+		_box(Vector3(56.0, 6.0, cz - 2.2), Vector3(0.7, 12.0, 0.7), cm)
+		_box(Vector3(56.0, 6.0, cz + 2.2), Vector3(0.7, 12.0, 0.7), cm)
+		_box(Vector3(58.0, 12.0, cz), Vector3(14.0, 0.8, 5.0), cm)
+	# lighthouse on the north headland
+	var lh := Vector3(30.0, 0.0, -62.0)
+	var gh := maxf(height(lh.x, lh.z), 0.0)
+	for k in 4:
+		var seg := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 1.6 - k * 0.2
+		cyl.bottom_radius = 1.9 - k * 0.2
+		cyl.height = 4.0
+		seg.mesh = cyl
+		seg.material_override = _mat(Color(0.7, 0.68, 0.62) if k % 2 == 0 else Color(0.6, 0.15, 0.12))
+		seg.position = Vector3(lh.x, gh + 2.0 + k * 4.0, lh.z)
+		root.add_child(seg)
+	var lamp := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	lamp.mesh = sm
+	var lm := _mat(Color(1.0, 0.85, 0.4))
+	lm.emission_enabled = true
+	lm.emission = Color(1.0, 0.8, 0.3)
+	lamp.material_override = lm
+	lamp.position = Vector3(lh.x, gh + 17.0, lh.z)
+	lamp.scale = Vector3.ONE * 2.0
+	root.add_child(lamp)
