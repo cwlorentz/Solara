@@ -19,15 +19,15 @@ uniform float use_reflection = 1.0;
 
 uniform vec3 scatter_col : source_color = vec3(0.02, 0.26, 0.3);   // light scattered back from deep water
 uniform vec3 shallow_tint : source_color = vec3(0.5, 0.78, 0.7);
-uniform vec3 absorb = vec3(0.55, 0.16, 0.09);                      // per metre: red, green, blue
+uniform vec3 absorb = vec3(0.42, 0.11, 0.06);                      // per metre: red, green, blue
 uniform vec3 foam_col : source_color = vec3(0.95, 0.98, 0.96);
 uniform vec3 sky_col : source_color = vec3(0.6, 0.78, 0.95);
 uniform float glint = 1.0;
-uniform float wave_strength = 0.5;      // ripple detail: 0.1 = glassy, 0.9 = breezy
+uniform float wave_strength = 0.75;      // ripple detail: 0.1 = glassy, 0.9 = breezy
 uniform float foam_width = 0.7;
-uniform float refraction = 0.06;
-uniform float parallax = 0.2;       // how deep the ripple troughs look (metres of apparent depth)
-uniform float wave_height_scale = 0.35; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
+uniform float refraction = 0.1;
+uniform float parallax = 0.4;       // how deep the ripple troughs look (metres of apparent depth)
+uniform float wave_height_scale = 0.55; // swell height: 0.07 = glassy, 0.5 = calm lake, 1.0 = rolling
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
@@ -108,6 +108,16 @@ void fragment() {
 	vec3 refl = mix(sky_col, texture(reflect_tex, clamp(rf, vec2(0.002), vec2(0.998))).rgb, use_reflection);
 	float F = clamp(fresnel * 1.2 + 0.06, 0.0, 0.97);
 
+	// --- stylised ripple patches: broad bands stretched along the flow, like painted strokes,
+	// that catch the sky while the water between them stays clear and shows the bed
+	vec2 sp = p * vec2(0.07, 0.24) + vec2(t * 0.012, t * 0.004);
+	float pa = texture(foam_tex, sp).r;
+	float pb = texture(foam_tex, p * vec2(0.17, 0.52) - vec2(t * 0.02, -t * 0.006) + pa * 0.15).r;
+	float pc = texture(foam_tex, p * vec2(0.45, 1.3) + vec2(t * 0.03, 0.0)).r;
+	float patches = smoothstep(0.46, 0.62, pa * 0.55 + pb * 0.33 + pc * 0.12) * mix(0.55, 1.0, fade) * mix(0.4, 1.0, smoothstep(0.3, 2.0, depth_m));
+	F = clamp(F + patches * 0.3 * (1.0 - F), 0.0, 0.95);
+	refl = mix(refl, sky_col, patches * 0.25);
+
 	// --- thin, soft shoreline foam
 	float fn = texture(foam_tex, p * 0.28 + vec2(0.0, t * 0.012)).r;
 	float fn2 = texture(foam_tex, p * 0.9 - vec2(t * 0.02, 0.0)).r;
@@ -117,6 +127,10 @@ void fragment() {
 	foam = max(foam, smoothstep(0.12, 0.0, edge) * 0.8);
 	float crest = smoothstep(0.24, 0.34, swell_h(wpos.xz, t)) * smoothstep(0.5, 0.75, fn * 0.7 + fn2 * 0.4 + 0.1);
 	foam = max(foam, crest * 0.4 * wave_height_scale);
+	// lapping waves: ridges that roll toward the shore and break into thin foam as the water gets shallow
+	float lap = 0.5 + 0.5 * sin(depth_m * 4.5 + t * 1.5 + (fn - 0.5) * 2.5);
+	float lap_band = smoothstep(0.84, 0.97, lap) * (1.0 - smoothstep(0.3, 2.4, depth_m)) * smoothstep(0.08, 0.4, depth_m);
+	foam = max(foam, lap_band * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5) * 0.75);
 	foam = clamp(foam, 0.0, 0.92);
 	// what is already lit (the bed and the mirrored scenery) glows from the surface;
 	// the scattered body colour and the foam are lit by the real lights, so they follow the sun, shadows and dusk

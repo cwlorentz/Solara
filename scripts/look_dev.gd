@@ -425,7 +425,10 @@ func _hfn(x: float, z: float) -> float:
 	var base := _nz.get_noise_2d(x * 0.011, z * 0.011) * 7.0 + _nz.get_noise_2d(x * 0.04 + 40.0, z * 0.04) * 1.2 + 3.0
 	# the lake basin
 	var d := Vector2(x - 55.0, z + 60.0).length()
-	base -= 11.0 * smoothstep(1.0, 0.0, d / 62.0)
+	var sd := smoothstep(1.0, 0.0, d / 62.0)
+	# a gentle shelf of shallows around the shore, then the lake drops away
+	var dep := 11.0 * sd if sd < 0.35 else 3.85 + 7.15 * pow((sd - 0.35) / 0.65, 1.8)
+	base -= dep
 	# mountains: ridged, rising with distance
 	var r := Vector2(x, z).length()
 	var m := smoothstep(230.0, 700.0, r)
@@ -464,6 +467,41 @@ vec3 lawn(vec2 p) {
 	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
 	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
 }
+// rounded pebbles packed together, each shaded like a little painted stone
+vec3 pebbles(vec2 p, vec3 base) {
+	vec2 q = p * 2.6;
+	vec2 i = floor(q);
+	vec2 f = fract(q);
+	float best = 8.0;
+	float bh = 0.0;
+	vec2 bd = vec2(0.0);
+	float brad = 0.3;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = vec2(hash(i + g + 3.1), hash(i + g + 17.3));
+			vec2 d = g + 0.2 + 0.6 * o - f;
+			float rad = 0.3 + 0.22 * hash(i + g + 5.1);
+			float e = length(d) - rad;
+			if (e < best) {
+				best = e;
+				bh = hash(i + g + 9.7);
+				bd = d;
+				brad = rad;
+			}
+		}
+	}
+	float inside = 1.0 - smoothstep(-0.02, 0.03, best);
+	vec3 pc = mix(vec3(0.68, 0.64, 0.6), vec3(0.8, 0.64, 0.58), smoothstep(0.25, 0.5, bh));
+	pc = mix(pc, vec3(0.72, 0.62, 0.44), smoothstep(0.5, 0.7, bh));
+	pc = mix(pc, vec3(0.56, 0.6, 0.64), smoothstep(0.78, 0.9, bh));
+	// light from the upper left, a darker underside and a soft dark rim
+	vec2 nd = -bd / brad;
+	float lit = 0.5 + 0.5 * dot(nd, normalize(vec2(-0.6, -0.8)));
+	pc *= 0.78 + 0.34 * lit;
+	pc *= 1.0 - 0.28 * smoothstep(-0.1, 0.0, best);
+	return mix(base * 0.55, pc, inside);
+}
 vec3 ground_color(vec3 gpos, vec3 gnor) {
 	vec2 p = gpos.xz;
 	vec3 grass = lawn(p);
@@ -477,7 +515,10 @@ vec3 ground_color(vec3 gpos, vec3 gnor) {
 	col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(380.0, 470.0, gpos.y + n2 * 50.0) * smoothstep(0.2, 0.6, gnor.y + 0.3));
 	// shoreline sand and the lake bed
 	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, gpos.y + 0.8)) * step(gpos.y, 0.6));
-	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)));
+	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)) * 0.55);
+	// sand and the lake bed are covered in pebbles, so the shallows have texture to look through at
+	float pw = 1.0 - smoothstep(0.05, 0.35, gpos.y);
+	col = mix(col, pebbles(gpos.xz, col * mix(vec3(1.0), vec3(0.9, 0.85, 0.75), vnoise(gpos.xz * 2.0))), pw);
 	return col;
 }
 """
@@ -487,8 +528,18 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
+uniform float water_y = -0.8;
 void fragment() {
-	ALBEDO = ground_color(wpos, wn);
+	vec3 col = ground_color(wpos, wn);
+	// sun nets of light that wobble across the bed under the water
+	float dw = water_y - wpos.y;
+	if (dw > 0.0) {
+		float c1 = 1.0 - abs(vnoise(wpos.xz * 1.5 + vec2(TIME * 0.22, TIME * 0.13)) * 2.0 - 1.0);
+		float c2 = 1.0 - abs(vnoise(wpos.xz * 2.3 - vec2(TIME * 0.17, -TIME * 0.2) + 7.0) * 2.0 - 1.0);
+		float net = pow(c1 * c2, 4.0);
+		col += vec3(0.55, 0.6, 0.4) * net * 1.6 * (1.0 - smoothstep(0.3, 3.5, dw));
+	}
+	ALBEDO = col;
 	ROUGHNESS = 1.0;
 }
 """
