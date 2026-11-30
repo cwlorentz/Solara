@@ -437,24 +437,19 @@ func _hfn(x: float, z: float) -> float:
 func _gh(x: float, z: float) -> float:
 	return _hfn(x, z)
 
-func _terrain_mat() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
-shader_type spatial;
-render_mode diffuse_toon, specular_disabled;
-varying vec3 wpos;
-varying vec3 wn;
+## The ONE place that decides what colour the ground is. The terrain paints itself with it and every
+## grass blade reads it again at its own base, so grass always starts in the exact ground colour,
+## whatever the ground looks like (new grass colours, sand, anything added here later).
+const GROUND_COMMON := """
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
 }
-void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-}
-void fragment() {
-	vec2 p = wpos.xz;
+// big soft patches: thick lush areas next to thin, short, sparse ones
+float patchv(vec2 p) { return vnoise(p * 0.07 + 3.0) * 0.55 + vnoise(p * 0.23) * 0.3 + vnoise(p * 0.9) * 0.15; }
+// the painted lawn colour (before sun and shade)
+vec3 lawn(vec2 p) {
 	float n1 = vnoise(p * 0.18) * 0.55 + vnoise(p * 0.55) * 0.3 + vnoise(p * 1.7) * 0.15;
 	float s = floor(n1 * 5.0) / 4.0;
 	vec3 g_dark = vec3(0.27, 0.5, 0.12);
@@ -462,28 +457,45 @@ void fragment() {
 	vec3 g_lite = vec3(0.52, 0.68, 0.2);
 	vec3 grass = mix(mix(g_dark, g_mid, clamp(s * 2.0, 0.0, 1.0)), g_lite, clamp(s * 2.0 - 1.0, 0.0, 1.0));
 	// the same soft patches as the grass, plus faint blade streaks so bare ground still reads as lawn
-	float pt = vnoise(p * 0.07 + 3.0) * 0.55 + vnoise(p * 0.23) * 0.3 + vnoise(p * 0.9) * 0.15;
-	grass *= mix(0.88, 1.1, pt);
+	grass *= mix(0.88, 1.1, patchv(p));
 	vec2 q = vec2(p.x * 0.9 + p.y * 0.35, p.y * 0.7 - p.x * 0.2);
 	grass *= 0.93 + 0.14 * vnoise(vec2(q.x * 9.0, q.y * 1.2));
 	// warm flower/dry patches
 	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
-	grass = mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
-	float slope = 1.0 - wn.y;
-	float n2 = vnoise(vec2(wpos.x + wpos.z, wpos.y) * 0.4);
+	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
+}
+vec3 ground_color(vec3 gpos, vec3 gnor) {
+	vec2 p = gpos.xz;
+	vec3 grass = lawn(p);
+	float slope = 1.0 - gnor.y;
+	float n2 = vnoise(vec2(gpos.x + gpos.z, gpos.y) * 0.4);
 	vec3 rock_lo = mix(vec3(0.62, 0.5, 0.38), vec3(0.8, 0.68, 0.5), floor(n2 * 3.0) / 2.0);
 	vec3 rock_hi = mix(vec3(0.42, 0.5, 0.55), vec3(0.64, 0.72, 0.76), floor(n2 * 3.0) / 2.0);
-	vec3 rock = mix(rock_lo, rock_hi, smoothstep(60.0, 220.0, wpos.y));
+	vec3 rock = mix(rock_lo, rock_hi, smoothstep(60.0, 220.0, gpos.y));
 	vec3 col = mix(grass, rock, smoothstep(0.32, 0.5, slope + n2 * 0.08));
 	// pale snow-ish caps on the far peaks
-	col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(380.0, 470.0, wpos.y + n2 * 50.0) * smoothstep(0.2, 0.6, wn.y + 0.3));
+	col = mix(col, vec3(0.9, 0.94, 0.97), smoothstep(380.0, 470.0, gpos.y + n2 * 50.0) * smoothstep(0.2, 0.6, gnor.y + 0.3));
 	// shoreline sand and the lake bed
-	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, wpos.y + 0.8)) * step(wpos.y, 0.6));
-	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, wpos.y)));
-	ALBEDO = col;
+	col = mix(col, vec3(0.85, 0.76, 0.52), (1.0 - smoothstep(0.2, 0.9, gpos.y + 0.8)) * step(gpos.y, 0.6));
+	col = mix(col, vec3(0.3, 0.5, 0.55), (1.0 - smoothstep(-4.0, -1.2, gpos.y)));
+	return col;
+}
+"""
+
+const TERRAIN_SHADER := "shader_type spatial;\nrender_mode diffuse_toon, specular_disabled;\nvarying vec3 wpos;\nvarying vec3 wn;\n" + GROUND_COMMON + """
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	ALBEDO = ground_color(wpos, wn);
 	ROUGHNESS = 1.0;
 }
 """
+
+func _terrain_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = TERRAIN_SHADER
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	return m
@@ -805,17 +817,12 @@ uint ihash(uint x) {
 	return x;
 }
 float rnd(uint x) { return float(ihash(x) & 0xffffffu) / 16777216.0; }
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
-}
 float H(ivec2 c) {
 	c = clamp(c, ivec2(0), ivec2(hm_n - 1));
 	return texelFetch(hm, c, 0).r;
 }
 // the same triangles the terrain mesh uses, so everything sits exactly on the ground
-float ground(vec2 p, out float inside, out float grad) {
+float ground(vec2 p, out float inside, out float grad, out vec3 nrm) {
 	vec2 f = (p - hm_origin) / hm_step;
 	float lim = float(hm_n) - 3.0;
 	inside = step(2.0, f.x) * step(2.0, f.y) * step(f.x, lim) * step(f.y, lim);
@@ -831,28 +838,20 @@ float ground(vec2 p, out float inside, out float grad) {
 	float gx = (hb - H(i0 + ivec2(-1, 0))) / (2.0 * hm_step);
 	float gz = (hc - H(i0 + ivec2(0, -1))) / (2.0 * hm_step);
 	grad = length(vec2(gx, gz));
+	nrm = normalize(vec3(-gx, 1.0, -gz));
 	return h;
 }
-vec3 lawn(vec2 p) {
-	float n1 = vnoise(p * 0.18) * 0.55 + vnoise(p * 0.55) * 0.3 + vnoise(p * 1.7) * 0.15;
-	float s = floor(n1 * 5.0) / 4.0;
-	vec3 g_dark = vec3(0.27, 0.5, 0.12);
-	vec3 g_mid = vec3(0.45, 0.65, 0.17);
-	vec3 g_lite = vec3(0.52, 0.68, 0.2);
-	vec3 grass = mix(mix(g_dark, g_mid, clamp(s * 2.0, 0.0, 1.0)), g_lite, clamp(s * 2.0 - 1.0, 0.0, 1.0));
-	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
-	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
-}
-// big soft patches: thick lush areas next to thin, short, sparse ones
-float patchv(vec2 p) { return vnoise(p * 0.07 + 3.0) * 0.55 + vnoise(p * 0.23) * 0.3 + vnoise(p * 0.9) * 0.15; }
 float grass_mask(float inside, float h, float grad) {
 	float slope = 1.0 - 1.0 / sqrt(1.0 + grad * grad);
 	return inside * smoothstep(0.1, 0.6, h) * (1.0 - smoothstep(0.2, 0.34, slope));
 }
 """
 
-const GRASS_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GRASS_COMMON + """
-varying vec3 vcol;
+const GRASS_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GROUND_COMMON + GRASS_COMMON + """
+varying vec3 vown;
+varying vec3 vbase;
+varying vec3 vN;
+varying float vu;
 void vertex() {
 	uint id = uint(INSTANCE_ID);
 	uint gn = uint(grid_n);
@@ -869,8 +868,8 @@ void vertex() {
 	float r = rnd(id * 6u + 2u);
 	float keep = (1.0 - smoothstep(cull_start, cull_end, d)) * dens;
 	float vis = clamp((keep - r) * 6.0, 0.0, 1.0);
-	float inside; float grad;
-	float h = ground(wxz, inside, grad);
+	float inside; float grad; vec3 gnrm;
+	float h = ground(wxz, inside, grad, gnrm);
 	float size = vis * grass_mask(inside, h, grad);
 	// short lawn in some places, long grass in others, and a few tall tufts everywhere
 	float hmul = mix(0.55, 1.4, smoothstep(0.3, 0.75, vnoise(wxz * 0.11 + 9.0)));
@@ -894,19 +893,26 @@ void vertex() {
 	vec3 lp = vec3(dir.x * lat + off.x * bend, u * hh * (1.0 - push * 0.5), dir.y * lat + off.y * bend);
 	VERTEX = vec3(wxz.x, h - 0.02, wxz.y) + lp;
 	NORMAL = vec3(0.0, 1.0, 0.0);
-	// blades start in exactly the ground colour and brighten toward the tip, so the grass melts into the ground
+	// This blade's own colour (any grass type: change lawn() or give it another colour source) ...
 	vec3 g = lawn(wxz) * mix(0.88, 1.1, pt);
 	vec3 tip = g * 1.1 + vec3(0.03, 0.04, 0.0) + vec3(0.08, 0.05, 0.0) * tall;
-	vcol = mix(g * 0.92, tip, smoothstep(0.0, 1.0, u)) * 0.86 * (0.94 + 0.12 * rnd(id * 6u + 2u));
+	vown = mix(g * 0.92, tip, smoothstep(0.0, 1.0, u)) * 0.86 * (0.94 + 0.12 * rnd(id * 6u + 2u));
+	// ... and the colour of the ground it stands on, read from the very same function the terrain uses
+	vbase = ground_color(vec3(wxz.x, h, wxz.y), gnrm);
+	vN = gnrm;
+	vu = u;
 }
 void fragment() {
-	ALBEDO = vcol;
+	// each blade grows out of the exact ground colour and shifts gradually into its own colour
+	ALBEDO = mix(vbase, vown, smoothstep(0.0, 0.55, vu));
+	// light every blade (front and back faces) exactly like the ground under it, so no seam shows
+	NORMAL = normalize((VIEW_MATRIX * vec4(vN, 0.0)).xyz);
 	ROUGHNESS = 1.0;
 }
 """
 
 ## clover leaves, tiny white puffs and little yellow flowers scattered in clusters
-const FLORA_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GRASS_COMMON + """
+const FLORA_SHADER := "shader_type spatial;\nrender_mode cull_disabled, specular_disabled, diffuse_toon;\n" + GROUND_COMMON + GRASS_COMMON + """
 uniform float flora_scale = 1.0;
 varying vec3 vcol;
 void vertex() {
@@ -922,8 +928,8 @@ void vertex() {
 	float r = rnd(id * 6u + 2u);
 	float keep = (1.0 - smoothstep(cull_start, cull_end, d)) * cluster;
 	float vis = clamp((keep - r) * 8.0, 0.0, 1.0);
-	float inside; float grad;
-	float h = ground(wxz, inside, grad);
+	float inside; float grad; vec3 gnrm;
+	float h = ground(wxz, inside, grad, gnrm);
 	float size = vis * grass_mask(inside, h, grad);
 	float kind = rnd(id * 6u + 3u);
 	bool is_clover = kind < 0.45;
