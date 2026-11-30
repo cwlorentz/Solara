@@ -3,8 +3,9 @@ extends "res://scripts/look_dev.gd"
 ## Six spells that work as both weapons and tools, mana, a Magic level that grows as you cast,
 ## mossling enemies, and three beacons by the lake to light.
 ##
+## Every spell burns one Whorl of its own kind (gathered from glowing nodes with E, dropped by foes).
 ## Keys: WASD move, Shift run, Space jump, mouse look (click to capture, Esc to release),
-## 1-6 or mouse wheel pick a spell, left mouse casts, T flips day / dusk.
+## 1-6 or mouse wheel pick a spell, left mouse casts, E gathers Whorls, T flips day / dusk.
 
 const EYE := 1.65
 const START := Vector2(10.0, 70.0)
@@ -22,6 +23,19 @@ const SPELLS := [
 	{"name": "Mend", "cost": 22.0, "cd": 3.0, "col": Color(1.0, 0.9, 0.5),
 		"desc": "Heals you and leaves a glowing lantern orb."},
 ]
+
+## Whorls are the spell fuel (not runes): each spell burns whorls of its own kind.
+## The index matches the spell index. Each has its own colour, 3D shape and HUD icon.
+const WHORLS := [
+	{"name": "Ember Whorl", "plural": "Ember Whorls", "col": Color(1.0, 0.5, 0.15), "where": "warm meadow hollows"},
+	{"name": "Rime Whorl", "plural": "Rime Whorls", "col": Color(0.55, 0.88, 1.0), "where": "the lake shore"},
+	{"name": "Storm Whorl", "plural": "Storm Whorls", "col": Color(0.82, 0.62, 1.0), "where": "high hilltops"},
+	{"name": "Loam Whorl", "plural": "Loam Whorls", "col": Color(0.78, 0.6, 0.35), "where": "meadow boulders"},
+	{"name": "Gale Whorl", "plural": "Gale Whorls", "col": Color(0.55, 1.0, 0.78), "where": "windy ridges"},
+	{"name": "Bloom Whorl", "plural": "Bloom Whorls", "col": Color(1.0, 0.82, 0.4), "where": "the groves"},
+]
+const WHORL_COST := [1, 1, 1, 1, 1, 2]
+const NODE_REGROW := 75.0
 
 class Foe:
 	var node: Node3D
@@ -69,6 +83,11 @@ var _proj: Array = []
 var _beacons: Array = []
 var _lit_count := 0
 var _quest_done := false
+var whorls: Array[int] = [5, 5, 5, 5, 5, 5]
+var _nodes: Array = []
+var _prompt_txt: Label
+var _slot_cost: Array[Label] = []
+var _inv_count: Array[Label] = []
 var _kick := 0.0
 var _hurt_flash := 0.0
 var _msg_t := 0.0
@@ -102,6 +121,7 @@ func _ready() -> void:
 	_build_staff()
 	_build_hud()
 	_build_beacons()
+	_build_nodes()
 	for i in 10:
 		_spawn_foe(_random_meadow_spot())
 	_select(0)
@@ -211,6 +231,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var i: int = event.keycode - KEY_1
 		if i >= 0 and i < SPELLS.size():
 			_select(i)
+		elif event.keycode == KEY_E:
+			_gather()
 		elif event.keycode == KEY_T:
 			_dusk = not _dusk
 			_set_env("dusk" if _dusk else "vista")
@@ -251,6 +273,7 @@ func _process(dt: float) -> void:
 	_update_foes(dt)
 	_update_plats(dt)
 	_update_beacons(dt)
+	_update_nodes(dt)
 	_update_staff(dt)
 	_update_hud(dt)
 
@@ -386,6 +409,11 @@ func _cast(i: int) -> void:
 		cds[i] = 0.3
 		_msg("Not enough mana.", 1.2)
 		return
+	var need: int = WHORL_COST[i]
+	if whorls[i] < need:
+		cds[i] = 0.3
+		_msg("You need %d %s for %s. Gather some from glowing nodes near %s." % [need, WHORLS[i]["name"], sp["name"], WHORLS[i]["where"]], 3.0)
+		return
 	var ok := false
 	match i:
 		0: ok = _firebolt()
@@ -396,6 +424,7 @@ func _cast(i: int) -> void:
 		5: ok = _mend()
 	if ok:
 		mana -= cost
+		whorls[i] -= need
 		cds[i] = sp["cd"]
 		_kick = 1.0
 		_gain_xp(cost * 0.6)
@@ -404,6 +433,7 @@ func _cast(i: int) -> void:
 
 func debug_cast(i: int) -> void:
 	cds[i] = 0.0
+	whorls[i] = maxi(whorls[i], 5)
 	mana = max_mana
 	_cast(i)
 
@@ -811,6 +841,8 @@ func _hurt_foe(f: Foe, amount: float) -> void:
 		var tw := create_tween()
 		tw.tween_property(f.node, "scale", Vector3(0.01, 0.01, 0.01), 0.25)
 		_gain_xp(24.0)
+		if _rng.randf() < 0.6:
+			_give_whorl(_rng.randi() % WHORLS.size(), 1, f.node.global_position)
 
 func _update_foes(dt: float) -> void:
 	var pc := ppos + Vector3(0, 0.9, 0)
@@ -988,7 +1020,7 @@ func _build_hud() -> void:
 		_rect(bp, Vector2(x, 106), Vector2(90, 6), col)
 		_label(str(i + 1), 14, bp, Vector2(x + 4, 50), Color(1, 0.9, 0.6))
 		_label(sp["name"], 15, bp, Vector2(x + 6, 68))
-		_label("%d mana" % int(sp["cost"]), 12, bp, Vector2(x + 6, 87), Color(0.7, 0.85, 1.0))
+		_slot_cost.append(_label("", 12, bp, Vector2(x + 6, 87), Color(0.7, 0.85, 1.0)))
 		var cd := _rect(bp, Vector2(x, 52), Vector2(90, 0), Color(0, 0, 0, 0.62))
 		_slot_cd.append(cd)
 	_rect(bp, Vector2(0, 122), Vector2(600, 6), Color(0.05, 0.05, 0.1, 0.7))
@@ -1003,8 +1035,31 @@ func _build_hud() -> void:
 	_msg_txt.offset_left = 0
 	_msg_txt.offset_right = 0
 	_msg_txt.offset_top = 90
+	# whorl purse, top right
+	var pw := Control.new()
+	pw.anchor_left = 1.0
+	pw.anchor_right = 1.0
+	pw.offset_left = -190
+	pw.offset_right = -14
+	pw.offset_top = 14
+	pw.offset_bottom = 250
+	pw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(pw)
+	_rect(pw, Vector2(0, 0), Vector2(176, 28 + 34 * WHORLS.size()), Color(0.08, 0.07, 0.14, 0.72))
+	_label("Whorls", 15, pw, Vector2(10, 2), Color(1, 0.92, 0.7))
+	for i in WHORLS.size():
+		var y := 34.0 + 34.0 * i
+		_whorl_icon(pw, i, Vector2(24, y), 12.0)
+		_label(WHORLS[i]["name"], 14, pw, Vector2(44, y - 12))
+		_inv_count.append(_label("", 16, pw, Vector2(146, y - 13), Color(1, 0.95, 0.7)))
+	_prompt_txt = _label("", 20, root, Vector2(0, 0), Color(1, 0.95, 0.75))
+	_prompt_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_txt.anchor_left = 0.0
+	_prompt_txt.anchor_right = 1.0
+	_prompt_txt.anchor_top = 0.62
+	_prompt_txt.anchor_bottom = 0.62
 	_goal_txt = _label("", 17, root, Vector2(18, 16), Color(1, 0.88, 0.6))
-	_label("WASD move   Shift run   Space jump   1-6 / wheel spell   Left click cast   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
+	_label("WASD move   Shift run   Space jump   1-6 / wheel spell   Left click cast   E gather whorls   T day or dusk   Esc free mouse", 13, root, Vector2(18, 44), Color(1, 1, 1, 0.75))
 
 func _msg(text: String, secs: float = 3.0) -> void:
 	if _msg_txt:
@@ -1023,8 +1078,10 @@ func _update_hud(dt: float) -> void:
 		var sp: Dictionary = SPELLS[i]
 		var frac := clampf(cds[i] / float(sp["cd"]), 0.0, 1.0)
 		_slot_cd[i].size.y = 60.0 * frac
-		if mana < float(sp["cost"]):
+		if mana < float(sp["cost"]) or whorls[i] < int(WHORL_COST[i]):
 			_slot_cd[i].size.y = maxf(_slot_cd[i].size.y, 60.0)
+		_slot_cost[i].text = "%d mana  x%d" % [int(sp["cost"]), whorls[i]]
+		_inv_count[i].text = "%d" % whorls[i]
 	_goal_txt.text = "Light the beacons by the lake: %d / %d%s" % [_lit_count, _beacons.size(), "  (done!)" if _quest_done else ""]
 	_hurt_flash = move_toward(_hurt_flash, 0.0, dt * 2.5)
 	_flash.color.a = _hurt_flash * 0.35
@@ -1032,3 +1089,260 @@ func _update_hud(dt: float) -> void:
 		_msg_t -= dt
 		if _msg_t <= 0.0:
 			_msg_txt.text = ""
+
+# ------------------------------------------------------------------ whorls
+func _whorl_icon(parent: Node, i: int, pos: Vector2, r: float) -> void:
+	var col: Color = WHORLS[i]["col"]
+	var pts: PackedVector2Array
+	match i:
+		0: pts = PackedVector2Array([Vector2(0, -1.0), Vector2(0.55, 0.0), Vector2(0.6, 0.4), Vector2(0.3, 0.85), Vector2(0, 1.0), Vector2(-0.3, 0.85), Vector2(-0.6, 0.4), Vector2(-0.55, 0.0)])
+		1: pts = PackedVector2Array([Vector2(0, -1), Vector2(0.7, -0.5), Vector2(0.7, 0.5), Vector2(0, 1), Vector2(-0.7, 0.5), Vector2(-0.7, -0.5)])
+		2: pts = PackedVector2Array([Vector2(0.25, -1), Vector2(-0.5, 0.15), Vector2(-0.05, 0.15), Vector2(-0.25, 1), Vector2(0.5, -0.2), Vector2(0.05, -0.2)])
+		3: pts = PackedVector2Array([Vector2(-0.7, -0.2), Vector2(-0.3, -0.75), Vector2(0.4, -0.7), Vector2(0.75, 0.0), Vector2(0.5, 0.7), Vector2(-0.4, 0.75)])
+		4:
+			var ring := PackedVector2Array()
+			for k in 14:
+				ring.append(Vector2(cos(k * TAU / 14.0), sin(k * TAU / 14.0)) * 0.8)
+			ring.append(ring[0])
+			var ln := Line2D.new()
+			ln.points = ring
+			ln.width = r * 0.55
+			ln.default_color = col
+			ln.position = pos
+			ln.scale = Vector2(r, r)
+			ln.width = 0.5
+			parent.add_child(ln)
+			return
+		_:
+			pts = PackedVector2Array()
+			for k in 10:
+				var rr := 1.0 if k % 2 == 0 else 0.5
+				var a := -PI * 0.5 + k * TAU / 10.0
+				pts.append(Vector2(cos(a), sin(a)) * rr)
+	var back := Polygon2D.new()
+	back.polygon = pts
+	back.color = Color(0.05, 0.04, 0.1)
+	back.position = pos
+	back.scale = Vector2(r * 1.2, r * 1.2)
+	parent.add_child(back)
+	var poly := Polygon2D.new()
+	poly.polygon = pts
+	poly.color = col
+	poly.position = pos
+	poly.scale = Vector2(r, r)
+	parent.add_child(poly)
+
+func _gem_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 0.35
+	m.roughness = 0.25
+	return m
+
+## The 3D look of each whorl type: ember = flame drop, rime = hex crystal, storm = diamond,
+## loam = lumpy stone, gale = spinning ring, bloom = flower of seeds.
+func _whorl_model(i: int, sc: float) -> Node3D:
+	var root := Node3D.new()
+	var col: Color = WHORLS[i]["col"]
+	var m := _gem_mat(col)
+	match i:
+		0:
+			var b := SphereMesh.new()
+			b.radius = 0.2 * sc
+			b.height = 0.4 * sc
+			_add_mesh(b, m, Vector3(0, 0.0, 0), root)
+			var c := CylinderMesh.new()
+			c.top_radius = 0.0
+			c.bottom_radius = 0.17 * sc
+			c.height = 0.5 * sc
+			_add_mesh(c, m, Vector3(0, 0.32 * sc, 0), root)
+		1:
+			var c := CylinderMesh.new()
+			c.radial_segments = 6
+			c.rings = 1
+			c.top_radius = 0.16 * sc
+			c.bottom_radius = 0.2 * sc
+			c.height = 0.6 * sc
+			_add_mesh(c, m, Vector3.ZERO, root)
+			var t := CylinderMesh.new()
+			t.radial_segments = 6
+			t.rings = 1
+			t.top_radius = 0.0
+			t.bottom_radius = 0.16 * sc
+			t.height = 0.25 * sc
+			_add_mesh(t, m, Vector3(0, 0.42 * sc, 0), root)
+		2:
+			var d := SphereMesh.new()
+			d.radial_segments = 4
+			d.rings = 2
+			d.radius = 0.25 * sc
+			d.height = 0.9 * sc
+			_add_mesh(d, m, Vector3.ZERO, root)
+		3:
+			var b := BoxMesh.new()
+			b.size = Vector3(0.38, 0.3, 0.34) * sc
+			var mi := _add_mesh(b, m, Vector3.ZERO, root)
+			mi.rotation_degrees = Vector3(18, 30, 12)
+			var b2 := BoxMesh.new()
+			b2.size = Vector3(0.22, 0.22, 0.2) * sc
+			var m2 := _add_mesh(b2, m, Vector3(0.18 * sc, 0.17 * sc, 0.0), root)
+			m2.rotation_degrees = Vector3(-10, 50, 28)
+		4:
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.1 * sc
+			tm.outer_radius = 0.3 * sc
+			tm.rings = 14
+			tm.ring_segments = 8
+			var mi := _add_mesh(tm, m, Vector3.ZERO, root)
+			mi.rotation_degrees = Vector3(90, 0, 0)
+			var core := SphereMesh.new()
+			core.radius = 0.07 * sc
+			core.height = 0.14 * sc
+			_add_mesh(core, m, Vector3.ZERO, root)
+		_:
+			var seed_m := SphereMesh.new()
+			seed_m.radius = 0.11 * sc
+			seed_m.height = 0.22 * sc
+			for k in 5:
+				var a := k * TAU / 5.0
+				_add_mesh(seed_m, m, Vector3(cos(a), 0, sin(a)) * 0.2 * sc, root)
+			var ctr := SphereMesh.new()
+			ctr.radius = 0.13 * sc
+			ctr.height = 0.26 * sc
+			_add_mesh(ctr, _gem_mat(Color(1.0, 0.98, 0.8)), Vector3(0, 0.05 * sc, 0), root)
+	return root
+
+func _node_spot(i: int) -> Vector3:
+	for k in 80:
+		var x := _rng.randf_range(-40.0, 120.0)
+		var z := _rng.randf_range(-30.0, 90.0)
+		var h := _gh(x, z)
+		if h < WATER_Y + 0.8:
+			continue
+		match i:
+			1:   # lake shore: just above the waterline
+				var a := _rng.randf() * TAU
+				x = 55.0 + cos(a) * _rng.randf_range(58.0, 70.0)
+				z = -60.0 + sin(a) * _rng.randf_range(58.0, 70.0)
+				h = _gh(x, z)
+				if h < WATER_Y + 0.5 or h > WATER_Y + 2.0:
+					continue
+			2, 4:   # high ground
+				if h < 8.0 + (1.0 if i == 4 else 0.0):
+					continue
+			_:
+				pass
+		if Vector2(x - ppos.x, z - ppos.z).length() < 6.0:
+			continue
+		return Vector3(x, h, z)
+	return Vector3(20.0 + i * 8.0, _gh(20.0 + i * 8.0, 40.0), 40.0)
+
+func _build_nodes() -> void:
+	var counts := [4, 4, 3, 4, 3, 4]
+	for i in WHORLS.size():
+		for k in counts[i]:
+			_make_node(i, _node_spot(i))
+
+func _make_node(i: int, pos: Vector3) -> void:
+	var col: Color = WHORLS[i]["col"]
+	var root := Node3D.new()
+	root.position = pos
+	add_child(root)
+	var stone := _rock_mat(Color(0.45, 0.43, 0.42), Color(0.62, 0.58, 0.55), Color(0.34, 0.32, 0.34), 0.2, 0.0, 0.9)
+	_rock(Vector3(1.5, 0.6, 1.4), Vector3(0, 0.15, 0), stone, _rng.randf() * 60.0, 0.1, _rng.randf() * TAU, root)
+	var crystals := Node3D.new()
+	crystals.position = Vector3(0, 0.95, 0)
+	root.add_child(crystals)
+	var offs := [Vector3(0, 0.1, 0), Vector3(0.45, -0.15, 0.1), Vector3(-0.35, -0.1, -0.25)]
+	for k in 3:
+		var g := _whorl_model(i, 1.5 if k == 0 else 1.0)
+		g.position = offs[k]
+		crystals.add_child(g)
+	var light := OmniLight3D.new()
+	light.position = Vector3(0, 1.2, 0)
+	light.light_color = col
+	light.light_energy = 0.6
+	light.omni_range = 6.0
+	root.add_child(light)
+	var motes := CPUParticles3D.new()
+	motes.position = Vector3(0, 0.8, 0)
+	motes.amount = 10
+	motes.lifetime = 2.5
+	motes.direction = Vector3.UP
+	motes.spread = 60.0
+	motes.initial_velocity_min = 0.2
+	motes.initial_velocity_max = 0.5
+	motes.gravity = Vector3.ZERO
+	var ms := SphereMesh.new()
+	ms.radius = 0.04
+	ms.height = 0.08
+	ms.radial_segments = 6
+	ms.rings = 3
+	ms.material = _fx_mat(col)
+	motes.mesh = ms
+	root.add_child(motes)
+	_nodes.append({"type": i, "pos": pos, "root": root, "crystals": crystals, "light": light, "motes": motes, "regrow": 0.0, "ph": _rng.randf() * TAU})
+
+func _give_whorl(i: int, n: int, at: Vector3) -> void:
+	whorls[i] += n
+	var lb := Label3D.new()
+	lb.text = "+%d %s" % [n, WHORLS[i]["name"]]
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.no_depth_test = true
+	lb.pixel_size = 0.01
+	lb.font_size = 48
+	lb.outline_size = 12
+	lb.outline_modulate = Color(0.06, 0.04, 0.12)
+	lb.modulate = WHORLS[i]["col"]
+	lb.position = at + Vector3(0, 1.8, 0)
+	add_child(lb)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lb, "position:y", lb.position.y + 1.0, 1.2)
+	tw.tween_property(lb, "modulate:a", 0.0, 0.8).set_delay(0.6)
+	tw.chain().tween_callback(lb.queue_free)
+
+func _nearest_node() -> Dictionary:
+	var best := {}
+	var bd := 3.6
+	for n in _nodes:
+		if float(n["regrow"]) > 0.0:
+			continue
+		var d := ((n["pos"] as Vector3) - ppos).length()
+		if d < bd:
+			bd = d
+			best = n
+	return best
+
+func _gather() -> void:
+	var n := _nearest_node()
+	if n.is_empty():
+		return
+	var i: int = n["type"]
+	var amount := 2 + _rng.randi() % 3
+	_give_whorl(i, amount, n["pos"])
+	_burst((n["pos"] as Vector3) + Vector3(0, 1.0, 0), WHORLS[i]["col"], 24, 3.0, 0.7, 0.08, Vector3(0, 1.0, 0))
+	n["regrow"] = NODE_REGROW
+	_kick = 0.6
+	_gain_xp(6.0)
+
+func _update_nodes(dt: float) -> void:
+	for n in _nodes:
+		var cr: Node3D = n["crystals"]
+		var ready: bool = float(n["regrow"]) <= 0.0
+		if not ready:
+			n["regrow"] = float(n["regrow"]) - dt
+			ready = float(n["regrow"]) <= 0.0
+		var target := 1.0 if ready else 0.25
+		cr.scale = cr.scale.lerp(Vector3.ONE * target, 1.0 - exp(-4.0 * dt))
+		cr.rotation.y += dt * (0.8 if ready else 0.2)
+		cr.position.y = 0.95 + sin(_t * 1.6 + float(n["ph"])) * 0.07
+		(n["light"] as OmniLight3D).light_energy = lerpf((n["light"] as OmniLight3D).light_energy, 0.6 if ready else 0.05, 1.0 - exp(-3.0 * dt))
+		(n["motes"] as CPUParticles3D).emitting = ready
+	var near := _nearest_node()
+	if near.is_empty():
+		_prompt_txt.text = ""
+	else:
+		_prompt_txt.text = "Press E to gather %s" % WHORLS[int(near["type"])]["plural"]
