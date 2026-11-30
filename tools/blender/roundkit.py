@@ -19,17 +19,18 @@ def arc_sector(B, cx, cy, r0, r1, z0, z1, a0, a1, mat, inner=None):
     vs = [bm.verts.new((cx + r * math.cos(a0), cy + r * math.sin(a0), z)) for r, z in ((r0, z0), (r1, z0), (r1, z1), (r0, z1))]
     f = bm.faces.new(vs)
     steps = max(1, int(math.ceil((a1 - a0) / math.radians(7.5))))
+    before_f = set(bm.faces)
     res = bmesh.ops.spin(bm, geom=[f] + list(f.edges) + vs, cent=(cx, cy, 0), axis=(0, 0, 1), angle=a1 - a0, steps=steps, use_merge=False, use_duplicate=False)
     mi = B._mi(mat)
     mi_in = B._mi(inner) if inner else mi
-    for g in res["geom_last"]:
-        if isinstance(g, bmesh.types.BMFace):
+    for g in [x for x in bm.faces if x not in before_f]:
+        if True:
             g.material_index = mi
             if inner:
                 g.normal_update()
                 c = g.calc_center_median()
                 rad = Vector((c.x - cx, c.y - cy, 0.0))
-                if rad.length > 1e-6 and abs(rad.length - r0) < 0.02 and g.normal.dot(rad) < 0:
+                if rad.length > 1e-6 and abs(rad.length - r0) < 0.02:
                     g.material_index = mi_in
     f.material_index = mi
 

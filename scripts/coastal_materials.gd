@@ -15,7 +15,7 @@ const SURFACES := {
 	"wood": ["brown_planks_03", Color(1.0, 0.92, 0.8), 0.9, 1.0],
 	"barrel": ["brown_planks_03", Color(0.9, 0.78, 0.62), 1.6, 1.0],
 	"fabric": ["cotton_jersey", Color(1.0, 0.78, 0.55), 1.2, 1.0],
-	"plaster": ["concrete_wall_008", Color(1.12, 1.08, 1.0), 0.6, 1.0],
+	"plaster": ["speckle_wall", Color(1.15, 1.13, 1.08), 0.7, 1.0],
 	"ceiling": ["brushed_concrete_03", Color(1.2, 1.2, 1.15), 0.5, 1.0],
 	"floor_wood": ["brown_planks_03", Color(1.7, 1.45, 1.15), 0.8, 0.8],
 	"paint_teal": ["painted_metal_shutter", Color(0.55, 0.82, 0.8), 0.8, 0.8],
