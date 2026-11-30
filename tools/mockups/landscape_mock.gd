@@ -4,11 +4,11 @@ extends SceneTree
 ## Run: godot --path . -s tools/mockups/landscape_mock.gd -- <a|b|c> <out prefix>
 
 var concept := "a"
-const X0 := -130.0
+const X0 := -165.0
 const X1 := 110.0
-const Z0 := -90.0
-const Z1 := 90.0
-const N := 241
+const Z0 := -100.0
+const Z1 := 100.0
+const N := 221
 var channels := []     # {pts: [Vector2], w: float, depth: float}
 var aq_level := 0.0
 
@@ -36,6 +36,8 @@ func base_h(x: float, z: float) -> float:
 			var b2: float = clampf((72.0 - x) * 0.06, -2.0, 24.0)
 			h = b2 + gauss(x, z, -88.0, -28.0, 19.0, 26.0) + gauss(x, z, -22.0, 30.0, 16.0, 21.0)
 			h += gauss(x, z, -110.0, 55.0, 12.0, 24.0) + ridge_noise(x, z)
+		"d", "e":
+			h = gorge_h(x, z)
 		"c":
 			# a broad plateau that eases down to the sea, hills behind it
 			var plateau: float = 9.0 * (1.0 - smooth(5.0, 62.0, x))
@@ -44,10 +46,39 @@ func base_h(x: float, z: float) -> float:
 			h = lerpf(h, -1.5, smooth(70.0, 84.0, x))
 	return h
 
+const TIERS := 5
+const FLOOR_H := 1.5
+
+func top_h(x: float) -> float:
+	return 60.0 * (1.0 - smooth(0.0, 80.0, x)) + 1.5 + clampf((-x - 40.0) * 0.08, 0.0, 10.0)
+
+func tier_h(k: int, x: float) -> float:
+	return FLOOR_H + (top_h(x) - FLOOR_H) * float(k) / TIERS
+
+func wall_w(x: float, z: float) -> float:
+	if concept == "d":
+		var back: float = maxf(-85.0 - x, 0.0)
+		return sqrt(z * z + back * back)
+	var bx: float = minf(x + 12.0, 0.0) * 0.95
+	return sqrt(z * z + bx * bx)
+
+func gorge_h(x: float, z: float) -> float:
+	var w := wall_w(x, z)
+	var u: float = smooth(10.0, 62.0, w)
+	var t: float = u * TIERS
+	var fl: float = floorf(t)
+	var u2: float = (fl + smooth(0.5, 1.0, t - fl)) / TIERS
+	var tp := top_h(x)
+	return lerpf(FLOOR_H, tp, minf(u2, 1.0))
+
 func carve(x: float, z: float) -> float:
 	var c := 0.0
 	for ch in channels:
 		var pts: Array = ch.pts
+		var bb: Rect2 = ch.bb
+		var wmax: float = ch.w * 0.5 + 3.0
+		if x < bb.position.x - wmax or x > bb.end.x + wmax or z < bb.position.y - wmax or z > bb.end.y + wmax:
+			continue
 		var dmin := 1e9
 		for i in range(pts.size() - 1):
 			var a: Vector2 = pts[i]
@@ -70,6 +101,9 @@ func _init() -> void:
 	concept = args[0]
 	var out: String = args[1]
 	_setup_channels()
+	for ch in channels:
+		if not ch.has("bb"):
+			ch["bb"] = _bbox(ch.pts)
 	_world()
 	var cam := Camera3D.new()
 	root.add_child(cam)
@@ -94,6 +128,10 @@ func _views() -> Array:
 			return [[Vector3(95, 46, 70), Vector3(-55, 6, -5)], [Vector3(70, 14, 55), Vector3(-30, 6, -10)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
 		"b":
 			return [[Vector3(105, 50, 75), Vector3(-45, 8, 0)], [Vector3(-20, 20, -30), Vector3(-58, 12, 2)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
+		"d":
+			return [[Vector3(100, 26, 6), Vector3(-45, 26, 0)], [Vector3(75, 95, 85), Vector3(-45, 18, 0)], [Vector3(18, 20, 3), Vector3(-95, 32, -2)], [Vector3(-40, 260, 1), Vector3(-40, 0, 0)]]
+		"e":
+			return [[Vector3(100, 28, 6), Vector3(-20, 28, 0)], [Vector3(70, 95, 85), Vector3(-25, 18, 0)], [Vector3(30, 22, 3), Vector3(-45, 30, -2)], [Vector3(-30, 240, 1), Vector3(-30, 0, 0)]]
 		_:
 			return [[Vector3(110, 50, 70), Vector3(-25, 6, 0)], [Vector3(30, 14, 50), Vector3(-30, 9, 0)], [Vector3(-10, 190, 1), Vector3(-10, 0, 0)]]
 
@@ -105,6 +143,8 @@ func _setup_channels() -> void:
 		"b":
 			channels = [{"pts": _line([Vector2(-84, -22), Vector2(-62, -2), Vector2(-48, 8), Vector2(-30, 6), Vector2(0, 0), Vector2(40, -6), Vector2(70, 2), Vector2(90, 4)]), "w": 4.5, "depth": 1.4}]
 			aq_level = 17.0
+		"d", "e":
+			_setup_gorge_channels()
 		_:
 			channels = [{"pts": _line([Vector2(-60, 0), Vector2(-10, 0), Vector2(20, 0), Vector2(46, 0), Vector2(76, 0)]), "w": 4.0, "depth": 1.1},
 				{"pts": _line([Vector2(-40, -24), Vector2(-10, -24), Vector2(20, -24), Vector2(52, -24), Vector2(76, -24)]), "w": 3.0, "depth": 1.0},
@@ -112,6 +152,93 @@ func _setup_channels() -> void:
 				{"pts": _line([Vector2(-10, -24), Vector2(-10, 0), Vector2(-10, 24)]), "w": 3.0, "depth": 1.0},
 				{"pts": _line([Vector2(20, -24), Vector2(20, 0), Vector2(20, 24)]), "w": 3.0, "depth": 1.0}]
 			aq_level = 19.0
+
+func _bbox(pts: Array) -> Rect2:
+	var mn := Vector2(1e9, 1e9)
+	var mx := Vector2(-1e9, -1e9)
+	for q in pts:
+		mn = Vector2(minf(mn.x, q.x), minf(mn.y, q.y))
+		mx = Vector2(maxf(mx.x, q.x), maxf(mx.y, q.y))
+	return Rect2(mn, mx - mn)
+
+var paths := []          # {pts: [Vector2], w: float}
+var gorge_x_head := -150.0
+
+func ledge_zone(k: int, x: float, sgn: float) -> Vector2:
+	## z range (distance from the centreline) of the flat ledge of tier k at this x
+	var L := tier_h(k, x)
+	var lo := -1.0
+	var hi := -1.0
+	var z := 0.0
+	while z < 95.0:
+		var hh := gorge_h(x, sgn * z)
+		if absf(hh - L) < 0.3:
+			if lo < 0.0:
+				lo = z
+			hi = z
+		elif lo >= 0.0:
+			break
+		z += 0.5
+	if lo < 0.0:
+		return Vector2(-1, -1)
+	return Vector2(lo, hi)
+
+func ledge_mid(k: int, x: float, sgn: float) -> float:
+	var zr := ledge_zone(k, x, sgn)
+	if zr.x < 0.0:
+		return -1.0
+	return sgn * (zr.x + zr.y) * 0.5
+
+func _setup_gorge_channels() -> void:
+	# the great river: from the head of the gorge, down through the tiers, out to the sea
+	var xs := [-150.0, -125.0, -100.0, -80.0, -60.0, -35.0, -10.0, 15.0, 40.0, 70.0, 92.0]
+	var zs := [0.0, 0.0, 2.0, -3.0, 2.0, 4.0, -3.0, 0.0, 3.0, 0.0, 0.0]
+	if concept == "e":
+		xs = [-62.0, -45.0, -30.0, -15.0, 5.0, 25.0, 48.0, 70.0, 92.0]
+		zs = [0.0, 1.0, -2.0, 2.0, -1.0, 2.0, 0.0, 2.0, 0.0]
+	var rp := []
+	for i in xs.size():
+		rp.append(Vector2(xs[i], zs[i]))
+	channels.append({"pts": _line(rp), "w": 12.0, "depth": 1.8})
+	# tier canals (lore: sluices off the great river upstream feed the tiers, then return to it)
+	var x_start: float = -140.0 if concept == "d" else -55.0
+	for k in [4, 2]:
+		for sg in [-1.0, 1.0]:
+			var pts := []
+			var x := x_start
+			while x <= 14.0:
+				var zm := ledge_mid(k, x, sg)
+				if zm != -1.0:
+					pts.append(Vector2(x, zm + sg * 1.6))
+				x += 14.0
+			if pts.size() < 3:
+				continue
+			pts.append(Vector2(26.0, sg * 18.0))
+			pts.append(Vector2(38.0, sg * 5.0))
+			channels.append({"pts": _line(pts), "w": 2.2, "depth": 0.9})
+	# walking routes: a lane along every tier on both sides
+	for k in [1, 2, 3, 4]:
+		for sg in [-1.0, 1.0]:
+			var pts2 := []
+			var x2 := x_start
+			while x2 <= 60.0:
+				var zm2 := ledge_mid(k, x2, sg)
+				if zm2 != -1.0:
+					pts2.append(Vector2(x2, zm2 - sg * 1.0))
+				x2 += 8.0
+			if pts2.size() > 2:
+				paths.append({"pts": _line(pts2), "w": 2.6})
+	# switchback stairs between tiers
+	for x3 in [-120.0, -85.0, -50.0, -15.0, 20.0]:
+		for sg in [-1.0, 1.0]:
+			for k in [1, 2, 3]:
+				var a := ledge_mid(k, x3, sg)
+				var b := ledge_mid(k + 1, x3, sg)
+				if a == -1.0 or b == -1.0:
+					continue
+				paths.append({"pts": _line([Vector2(x3, a), Vector2(x3 + 9.0, (a + b) * 0.5), Vector2(x3, b)]), "w": 2.2})
+	for pth in paths:
+		pth["bb"] = _bbox(pth.pts)
 
 func _line(p: Array) -> Array:
 	# densify a polyline with a smooth curve (Catmull-Rom)
@@ -163,8 +290,13 @@ func _world() -> void:
 	_sea()
 	_water_channels()
 	_aqueduct()
-	_village()
-	_trees()
+	if concept == "d" or concept == "e":
+		_paths_mesh()
+		_gorge_city()
+		_bridges()
+	else:
+		_village()
+		_trees()
 
 func _terrain() -> void:
 	var st := SurfaceTool.new()
@@ -190,7 +322,7 @@ func _terrain() -> void:
 			var c := Color(0.13, 0.32, 0.06).lerp(Color(0.26, 0.42, 0.08), n)
 			if h < 1.4 and x > 35.0:
 				c = c.lerp(Color(0.5, 0.45, 0.3), smooth(1.4, -0.2, h))
-			c = c.lerp(Color(0.34, 0.29, 0.22), smooth(0.45, 0.8, slope))
+			c = c.lerp(Color(0.46, 0.39, 0.3), smooth(0.7, 1.4, slope))
 			cols[j * N + i] = c
 	for j in N - 1:
 		for i in N - 1:
@@ -443,3 +575,175 @@ func _trees() -> void:
 		l.position = Vector3(x, h + 3.3 * s, z)
 		root.add_child(l)
 		placed += 1
+
+
+func _near_net(x: float, z: float, r: float) -> bool:
+	var p := Vector2(x, z)
+	for group in [channels, paths]:
+		for ch in group:
+			var bb: Rect2 = ch.bb
+			if x < bb.position.x - r or x > bb.end.x + r or z < bb.position.y - r or z > bb.end.y + r:
+				continue
+			var rr: float = r + ch.w * 0.5
+			for q in ch.pts:
+				if p.distance_to(q) < rr:
+					return true
+	return false
+
+func _paths_mesh() -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.62, 0.55, 0.42)
+	m.roughness = 1.0
+	for pth in paths:
+		var pts: Array = pth.pts
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pl := Vector3.ZERO
+		var pr := Vector3.ZERO
+		for i in pts.size():
+			var q: Vector2 = pts[i]
+			var dir: Vector2 = (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
+			var nrm := Vector2(-dir.y, dir.x)
+			var hw: float = pth.w * 0.5
+			var y: float = height(q.x, q.y) + 0.14
+			var l := Vector3(q.x + nrm.x * hw, y, q.y + nrm.y * hw)
+			var r := Vector3(q.x - nrm.x * hw, y, q.y - nrm.y * hw)
+			if i > 0:
+				st.add_vertex(pl); st.add_vertex(pr); st.add_vertex(l)
+				st.add_vertex(l); st.add_vertex(pr); st.add_vertex(r)
+			pl = l
+			pr = r
+		st.generate_normals()
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = m
+		root.add_child(mi)
+
+func _gorge_city() -> void:
+	seed(5)
+	var cream := [Color(0.64, 0.58, 0.46), Color(0.6, 0.5, 0.4), Color(0.56, 0.6, 0.55), Color(0.66, 0.6, 0.5)]
+	var domes := [Color(0.18, 0.42, 0.38), Color(0.55, 0.36, 0.1), Color(0.18, 0.42, 0.38), Color(0.45, 0.2, 0.12)]
+	var plinth_m := StandardMaterial3D.new()
+	plinth_m.albedo_color = Color(0.5, 0.44, 0.35)
+	plinth_m.roughness = 1.0
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_color = Color(0.1, 0.27, 0.05)
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	var sph := SphereMesh.new()
+	sph.radius = 0.5
+	sph.height = 1.0
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.5
+	cyl.bottom_radius = 0.5
+	cyl.height = 1.0
+	var count := 0
+	var x := X0 + 14.0
+	while x < 62.0:
+		var z := Z0 + 12.0
+		while z < Z1 - 12.0:
+			var jx := x + randf_range(-2.0, 2.0)
+			var jz := z + randf_range(-2.0, 2.0)
+			z += 5.0
+			var h := height(jx, jz)
+			if h < 3.5 or absf(carve(jx, jz)) > 0.05 or _near_net(jx, jz, 2.2):
+				continue
+			var sl: float = maxf(absf(height(jx + 3, jz) - h), absf(height(jx, jz + 3) - h)) / 3.0
+			if sl > 0.8 or randf() > 0.9:
+				continue
+			var w := randf_range(4.2, 7.0)
+			var hgt := randf_range(3.6, 7.0)
+			var tower := randf() < 0.14
+			if tower:
+				w = randf_range(3.4, 4.6)
+				hgt = randf_range(10.0, 16.0)
+			var yaw := randf() * PI
+			var base_y := h - 0.2
+			var pl := MeshInstance3D.new()
+			pl.mesh = box
+			pl.scale = Vector3(w * 0.9, 7.0, w * 0.9)
+			pl.material_override = plinth_m
+			pl.position = Vector3(jx, base_y - 3.4, jz)
+			pl.rotation.y = yaw
+			root.add_child(pl)
+			var bm := StandardMaterial3D.new()
+			bm.albedo_color = cream[randi() % cream.size()]
+			bm.roughness = 1.0
+			var b := MeshInstance3D.new()
+			b.mesh = cyl if tower else box
+			b.scale = Vector3(w, hgt, w)
+			b.material_override = bm
+			b.position = Vector3(jx, base_y + hgt * 0.5, jz)
+			b.rotation.y = yaw
+			root.add_child(b)
+			var dm := StandardMaterial3D.new()
+			dm.albedo_color = domes[randi() % domes.size()]
+			dm.roughness = 0.8
+			var d := MeshInstance3D.new()
+			d.mesh = sph
+			d.scale = Vector3(w * 1.05, w * 0.7, w * 1.05)
+			d.material_override = dm
+			d.position = Vector3(jx, base_y + hgt, jz)
+			root.add_child(d)
+			if randf() < 0.8:
+				var t := MeshInstance3D.new()
+				t.mesh = sph
+				var ts := randf_range(2.0, 3.4)
+				t.scale = Vector3(ts, ts * 0.9, ts)
+				t.material_override = leaf
+				t.position = Vector3(jx + randf_range(-3.2, 3.2), base_y + ts * 0.4, jz + randf_range(-3.2, 3.2))
+				root.add_child(t)
+			count += 1
+		x += 5.5
+	print("houses ", count)
+
+func _bridges() -> void:
+	var cream := StandardMaterial3D.new()
+	cream.albedo_color = Color(0.62, 0.56, 0.45)
+	cream.roughness = 1.0
+	var specs: Array = []
+	if concept == "d":
+		specs = [[-95.0, 4], [-60.0, 3], [-28.0, 2], [2.0, 4], [26.0, 1], [-10.0, 3]]
+	else:
+		specs = [[-48.0, 4], [-30.0, 3], [-8.0, 2], [14.0, 4], [32.0, 1]]
+	for sp in specs:
+		var bx: float = sp[0]
+		var k: int = sp[1]
+		var zn := ledge_zone(k, bx, -1.0)
+		var zp := ledge_zone(k, bx, 1.0)
+		if zn.x < 0.0 or zp.x < 0.0:
+			continue
+		var z0 := -(zn.x + 0.5)
+		var z1 := zp.x + 0.5
+		var L := tier_h(k, bx)
+		var span := z1 - z0
+		var rad := span * 0.5 - 2.0
+		var cs := CSGCombiner3D.new()
+		var deck := CSGBox3D.new()
+		deck.size = Vector3(3.2, 1.1, span)
+		deck.material = cream
+		cs.add_child(deck)
+		var hgt := L - 0.5
+		var wall := CSGBox3D.new()
+		wall.size = Vector3(2.6, hgt, span)
+		wall.position = Vector3(0, -hgt * 0.5 - 0.5, 0)
+		wall.material = cream
+		cs.add_child(wall)
+		var poly := CSGPolygon3D.new()
+		var pts := PackedVector2Array()
+		var a_h: float = span * 0.5 - 2.5
+		var b_v: float = maxf(hgt - 2.2, 2.0)
+		var bottom: float = -hgt - 0.5
+		pts.append(Vector2(-a_h, bottom - 1.0))
+		for i in range(0, 25):
+			var t := PI * float(i) / 24.0
+			pts.append(Vector2(-a_h * cos(t), bottom + b_v * sin(t)))
+		pts.append(Vector2(a_h, bottom - 1.0))
+		poly.polygon = pts
+		poly.depth = 6.0
+		poly.operation = CSGShape3D.OPERATION_SUBTRACTION
+		poly.rotation = Vector3(0, PI * 0.5, 0)
+		poly.position = Vector3(3.0, 0, 0)
+		cs.add_child(poly)
+		cs.position = Vector3(bx, L - 0.5 + 1.0, (z0 + z1) * 0.5)
+		root.add_child(cs)
