@@ -499,6 +499,12 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 				h -= 6.0 * (1.0 - smoothstep(drop_inside - 30.0, drop_inside, maxf(absf(x), absf(z))))
 			hs[j * (n + 1) + i] = h
 			verts.append(Vector3(x, h, z))
+	if drop_inside <= 0.0:
+		var img := Image.create_from_data(n + 1, n + 1, false, Image.FORMAT_RF, hs.to_byte_array())
+		_hm_tex = ImageTexture.create_from_image(img)
+		_hm_origin = Vector2(cx - size * 0.5, cz - size * 0.5)
+		_hm_step = step
+		_hm_n = n + 1
 	for j in n + 1:
 		for i in n + 1:
 			var hl := hs[j * (n + 1) + maxi(i - 1, 0)]
@@ -701,8 +707,8 @@ func _pavilion(pos: Vector3, r: float) -> void:
 	_add_mesh(rim, stone, pos + Vector3(0, 3.1, 0))
 
 func _build_vista() -> void:
-	_grid(0.0, 0.0, 200.0, 200, 0.0)
-	_grid(0.0, 0.0, 3200.0, 160, 100.0)
+	_grid(0.0, 0.0, 320.0, 320, 0.0)
+	_grid(0.0, 0.0, 3200.0, 160, 160.0)
 	_water()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
@@ -764,63 +770,184 @@ func _build_vista() -> void:
 	_orb(tp + Vector3(5, 9, 30), 0.9)
 	_grass_blades(rng)
 
-func _grass_blades(rng: RandomNumberGenerator) -> void:
-	# thin painted blades, only near where you stand
-	var tri := ArrayMesh.new()
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.045, 0, 0), Vector3(0.045, 0, 0), Vector3(0.0, 0.62, 0)])
-	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0.5, 1)])
-	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0)])
-	tri.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var sh := Shader.new()
-	sh.code = """
+var _grass_mats: Array[ShaderMaterial] = []
+var _hm_tex: ImageTexture
+var _hm_origin := Vector2.ZERO
+var _hm_step := 1.0
+var _hm_n := 0
+
+## where the grass should stand: the camera, or the walking player in gameplay scenes
+func _grass_focus() -> Vector3:
+	return cam.global_position
+
+const GRASS_SHADER := """
 shader_type spatial;
 render_mode cull_disabled, specular_disabled, diffuse_toon;
+uniform sampler2D hm : filter_nearest, repeat_disable;
+uniform vec2 hm_origin;
+uniform float hm_step = 1.0;
+uniform int hm_n = 2;
+uniform vec3 cam_pos;
+uniform vec3 focus;
+uniform float wrap_size = 40.0;
+uniform float cull_start = 10.0;
+uniform float cull_end = 18.0;
+uniform float blade_w = 0.04;
+uniform float blade_h0 = 0.3;
+uniform float blade_h1 = 0.55;
+uniform int grid_n = 100;
+varying vec3 vcol;
+varying float vu;
+
+uint ihash(uint x) {
+	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
+	return x;
+}
+float rnd(uint x) { return float(ihash(x) & 0xffffffu) / 16777216.0; }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+}
+float H(ivec2 c) {
+	c = clamp(c, ivec2(0), ivec2(hm_n - 1));
+	return texelFetch(hm, c, 0).r;
+}
+// the same triangles the terrain mesh uses, so blades sit exactly on the ground
+float ground(vec2 p, out float inside, out float grad) {
+	vec2 f = (p - hm_origin) / hm_step;
+	float lim = float(hm_n) - 3.0;
+	inside = step(2.0, f.x) * step(2.0, f.y) * step(f.x, lim) * step(f.y, lim);
+	ivec2 i0 = ivec2(floor(f));
+	vec2 t = f - vec2(i0);
+	float ha = H(i0);
+	float hb = H(i0 + ivec2(1, 0));
+	float hc = H(i0 + ivec2(0, 1));
+	float hd = H(i0 + ivec2(1, 1));
+	float h;
+	if (t.x + t.y <= 1.0) h = ha + (hb - ha) * t.x + (hc - ha) * t.y;
+	else h = hd + (hc - hd) * (1.0 - t.x) + (hb - hd) * (1.0 - t.y);
+	float gx = (H(i0 + ivec2(1, 0)) - H(i0 + ivec2(-1, 0))) / (2.0 * hm_step);
+	float gz = (H(i0 + ivec2(0, 1)) - H(i0 + ivec2(0, -1))) / (2.0 * hm_step);
+	grad = length(vec2(gx, gz));
+	return h;
+}
+vec3 lawn(vec2 p) {
+	float n1 = vnoise(p * 0.18) * 0.55 + vnoise(p * 0.55) * 0.3 + vnoise(p * 1.7) * 0.15;
+	float s = floor(n1 * 5.0) / 4.0;
+	vec3 g_dark = vec3(0.27, 0.5, 0.12);
+	vec3 g_mid = vec3(0.45, 0.65, 0.17);
+	vec3 g_lite = vec3(0.52, 0.68, 0.2);
+	vec3 grass = mix(mix(g_dark, g_mid, clamp(s * 2.0, 0.0, 1.0)), g_lite, clamp(s * 2.0 - 1.0, 0.0, 1.0));
+	float fl = step(0.78, vnoise(p * 0.35 + 7.0));
+	return mix(grass, vec3(0.7, 0.66, 0.28), fl * 0.35);
+}
 void vertex() {
-	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float sway = sin(TIME * 1.6 + w.x * 0.6 + w.z * 0.4) * 0.08 * UV.y * UV.y;
-	VERTEX.x += sway;
+	uint id = uint(INSTANCE_ID);
+	uint gn = uint(grid_n);
+	vec2 cell = vec2(float(id % gn), float(id / gn));
+	vec2 jit = vec2(rnd(id * 5u), rnd(id * 5u + 1u));
+	vec2 tile = (cell + jit) / float(grid_n) * wrap_size;
+	// each blade lives on a tile that wraps around the camera, so the field follows you
+	vec2 rel = fract((tile - cam_pos.xz) / wrap_size) * wrap_size - wrap_size * 0.5;
+	vec2 wxz = cam_pos.xz + rel;
+	float d = length(rel);
+	// every blade has its own random rank: as you get further out, blades drop out one by one
+	float r = rnd(id * 5u + 2u);
+	float keep = 1.0 - smoothstep(cull_start, cull_end, d);
+	float vis = clamp((keep - r) * 6.0, 0.0, 1.0);
+	float inside; float grad;
+	float h = ground(wxz, inside, grad);
+	float slope = 1.0 - 1.0 / sqrt(1.0 + grad * grad);
+	float mask = inside * smoothstep(0.1, 0.6, h) * (1.0 - smoothstep(0.2, 0.34, slope));
+	float size = vis * mask;
+	float hh = mix(blade_h0, blade_h1, rnd(id * 5u + 3u)) * size;
+	float ang = rnd(id * 5u + 4u) * 6.2831853;
+	vec2 dir = vec2(cos(ang), sin(ang));
+	float u = UV.y;
+	float lat = VERTEX.x * blade_w * min(size * 4.0, 1.0);
+	vec2 off = (vec2(rnd(id * 5u + 4u) - 0.5, rnd(id * 5u + 3u) - 0.5)) * 0.5;
+	// wind rolls across the field in waves
+	vec2 wp2 = wxz;
+	float wv = sin(wp2.x * 0.21 + wp2.y * 0.12 + TIME * 1.3) + 0.5 * sin(wp2.x * 0.55 - wp2.y * 0.31 + TIME * 2.1);
+	off += vec2(0.8, 0.45) * wv * 0.22;
+	// bend away from the player's feet
+	vec2 away = wxz - focus.xz;
+	float pd = length(away);
+	float push = (1.0 - smoothstep(0.0, 1.5, pd)) * step(abs(focus.y - h), 2.5);
+	off += away / max(pd, 0.05) * push * 0.7;
+	float bend = u * u * hh;
+	vec3 lp = vec3(dir.x * lat + off.x * bend, u * hh * (1.0 - push * 0.45), dir.y * lat + off.y * bend);
+	VERTEX = vec3(wxz.x, h - 0.02, wxz.y) + lp;
 	NORMAL = vec3(0.0, 1.0, 0.0);
+	vec3 g = lawn(wxz) * (0.92 + 0.16 * rnd(id * 5u + 2u));
+	vcol = g * mix(0.6, 1.12, pow(u, 1.2)) + vec3(0.1, 0.11, 0.0) * u * u;
+	vu = u;
 }
 void fragment() {
-	vec3 lo = vec3(0.2, 0.42, 0.1);
-	vec3 hi = vec3(0.72, 0.85, 0.22);
-	ALBEDO = mix(lo, hi, UV.y) * COLOR.rgb;
+	ALBEDO = vcol;
 	ROUGHNESS = 1.0;
 }
 """
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	var count := 38000
+
+func _grass_layer(rng: RandomNumberGenerator, wrap: float, grid_n: int, c0: float, c1: float, w: float, h0: float, h1: float) -> void:
+	var tri := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	# a tapered, slightly bent blade: base, middle, tip
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-1, 0, 0), Vector3(1, 0, 0), Vector3(-0.7, 0.5, 0), Vector3(0.7, 0.5, 0), Vector3(0, 1, 0)])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 0.5), Vector2(1, 0.5), Vector2(0.5, 1)])
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 1, 3, 2, 2, 3, 4])
+	tri.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var count := grid_n * grid_n
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
 	mm.mesh = tri
 	mm.instance_count = count
-	var n := 0
-	var tries := 0
-	while n < count and tries < count * 3:
-		tries += 1
-		var x := rng.randf_range(-45.0, 45.0)
-		var z := rng.randf_range(15.0, 85.0)
-		var h := _gh(x, z)
-		if h < 0.0:
-			continue
-		var sl := absf(_gh(x + 1.0, z) - _gh(x - 1.0, z)) / 2.0
-		if sl > 0.45:
-			continue
-		var b := Basis.from_euler(Vector3(0, rng.randf() * TAU, rng.randf_range(-0.25, 0.25))) * Basis.from_scale(Vector3(1, rng.randf_range(0.6, 1.7), 1))
-		mm.set_instance_transform(n, Transform3D(b, Vector3(x, h - 0.02, z)))
-		var t := rng.randf_range(0.85, 1.1)
-		mm.set_instance_color(n, Color(t, t, t * rng.randf_range(0.85, 1.0)))
-		n += 1
-	mm.instance_count = n
+	# identity transforms: the shader places every blade itself
+	var buf := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])
+	while buf.size() < count * 12:
+		buf.append_array(buf)
+	buf.resize(count * 12)
+	mm.buffer = buf
+	mm.custom_aabb = AABB(Vector3(-4000, -500, -4000), Vector3(8000, 3000, 8000))
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = GRASS_SHADER
+	mat.shader = sh
+	mat.set_shader_parameter("hm", _hm_tex)
+	mat.set_shader_parameter("hm_origin", _hm_origin)
+	mat.set_shader_parameter("hm_step", _hm_step)
+	mat.set_shader_parameter("hm_n", _hm_n)
+	mat.set_shader_parameter("wrap_size", wrap)
+	mat.set_shader_parameter("grid_n", grid_n)
+	mat.set_shader_parameter("cull_start", c0)
+	mat.set_shader_parameter("cull_end", c1)
+	mat.set_shader_parameter("blade_w", w)
+	mat.set_shader_parameter("blade_h0", h0)
+	mat.set_shader_parameter("blade_h1", h1)
+	_grass_mats.append(mat)
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+## Breath-of-the-Wild style field: very dense around you, thinning with distance as individual
+## blades drop out one by one. Three nested rings so the far lawn is sparse tufts.
+func _grass_blades(rng: RandomNumberGenerator) -> void:
+	_grass_layer(rng, 40.0, 340, 9.0, 18.0, 0.032, 0.26, 0.5)
+	_grass_layer(rng, 110.0, 280, 24.0, 50.0, 0.055, 0.4, 0.75)
+	_grass_layer(rng, 300.0, 200, 60.0, 130.0, 0.11, 0.8, 1.3)
+
+func _update_grass() -> void:
+	if _grass_mats.is_empty() or cam == null:
+		return
+	var f := _grass_focus()
+	for m in _grass_mats:
+		m.set_shader_parameter("cam_pos", cam.global_position)
+		m.set_shader_parameter("focus", f)
 
 # ------------------------------------------------------------------ gorge ledge
 func _build_gorge() -> void:
@@ -913,6 +1040,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		cam.rotation = Vector3(_pitch, _yaw, 0.0)
 
 func _process(dt: float) -> void:
+	_update_grass()
 	if _water_mat and _sun:
 		_update_reflection()
 		if _water_mi and cam:
