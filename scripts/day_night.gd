@@ -31,8 +31,8 @@ var panel_open := false
 # Sky colour keyframes.
 const NIGHT_TOP := Color(0.1, 0.1, 0.32)
 const NIGHT_HORIZON := Color(0.5, 0.3, 0.55)
-const DAY_TOP := Color(0.28, 0.52, 0.92)
-const DAY_HORIZON := Color(0.78, 0.88, 0.97)
+const DAY_TOP := Color(0.22, 0.55, 0.98)
+const DAY_HORIZON := Color(0.82, 0.93, 1.0)
 const DUSK_TOP := Color(0.32, 0.22, 0.58)
 const DUSK_HORIZON := Color(1.0, 0.52, 0.28)
 

@@ -21,3 +21,6 @@ images in a new folder here named `albedo.jpg`, `normal.jpg`, `rough.jpg`.
 Added for the coastal buildings (2K, from Poly Haven, CC0): concrete_wall_008, brushed_concrete_03, clay_plaster,
 painted_metal_shutter, brown_planks_03, cotton_jersey, patterned_terracotta_tiling, farm_soil, leafy_grass (now 2K).
 Free models (CC0, Poly Haven, 1K) live in assets/models/polyhaven: wine_barrel_01, planter_pot_clay, potted_plant_01, etc.
+
+Added for the landscape prototype (scenes/landscape_proto.tscn): rock_face (cliffs), grass_path_2 (meadow),
+coast_sand_01 (beaches), cobblestone_pavement (streets, quay), roof_tiles_14 (roofs), rock_wall_08 (building footings, bridges). All Poly Haven, CC0, 1K.

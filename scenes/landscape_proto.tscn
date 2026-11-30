@@ -1,0 +1,58 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
+[ext_resource type="Script" path="res://scripts/day_night.gd" id="2_daynight"]
+[ext_resource type="Script" path="res://scripts/landscape_proto.gd" id="3_land"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
+sky_top_color = Color(0.22, 0.55, 0.98, 1)
+sky_horizon_color = Color(0.78, 0.88, 0.97, 1)
+sky_curve = 0.12
+ground_bottom_color = Color(0.4, 0.45, 0.4, 1)
+ground_horizon_color = Color(0.78, 0.88, 0.97, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("Sky_mat")
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 2
+ambient_light_color = Color(1, 0.95, 0.86, 1)
+ambient_light_energy = 0.8
+tonemap_mode = 3
+ssao_enabled = true
+ssao_radius = 3.0
+ssao_intensity = 2.0
+glow_enabled = true
+adjustment_enabled = true
+adjustment_saturation = 1.08
+glow_intensity = 0.9
+glow_bloom = 0.22
+fog_enabled = true
+fog_light_color = Color(0.75, 0.88, 1, 1)
+fog_density = 0.0005
+
+[node name="Main" type="Node3D"]
+player_start = Vector3(140, 8, 24)
+car_start = Vector3(160, 8, 44)
+script = ExtResource("1_game")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Landscape" type="Node3D" parent="."]
+script = ExtResource("3_land")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+light_energy = 0.0
+shadow_enabled = true
+directional_shadow_max_distance = 400.0
+
+[node name="Moon" type="DirectionalLight3D" parent="."]
+light_color = Color(0.55, 0.6, 1, 1)
+light_energy = 0.7
+
+[node name="DayNight" type="Node" parent="."]
+script = ExtResource("2_daynight")
+start_hour = 13.0
