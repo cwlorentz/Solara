@@ -36,6 +36,7 @@ func _ready() -> void:
 
 func _setup_world() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
+	_sky_mat = sky_mat
 	sky_mat.sky_top_color = Color(0.25, 0.55, 0.95)
 	sky_mat.sky_horizon_color = Color(0.72, 0.88, 0.95)
 	sky_mat.sky_curve = 0.18
@@ -112,6 +113,20 @@ func _set_env(kind: String) -> void:
 		_sun.light_energy = 0.75
 		_sun.rotation_degrees = Vector3(-40, 15, 0)
 		_motes.emission_box_extents = Vector3(10, 6, 10)
+	elif kind == "dusk":
+		_env.ambient_light_color = Color(0.55, 0.5, 0.62)
+		_env.ambient_light_energy = 0.4
+		_env.fog_light_color = Color(0.85, 0.62, 0.5)
+		_env.fog_density = 0.0022
+		_env.fog_sun_scatter = 0.4
+		_env.adjustment_saturation = 1.0
+		_sun.light_color = Color(1.0, 0.6, 0.32)
+		_sun.light_energy = 0.9
+		_sun.rotation_degrees = Vector3(-9, 200, 0)
+		_motes.emission_box_extents = Vector3(30, 12, 30)
+		_sky_mat.sky_top_color = Color(0.3, 0.32, 0.6)
+		_sky_mat.sky_horizon_color = Color(0.98, 0.7, 0.5)
+		_sky_mat.ground_horizon_color = Color(0.98, 0.7, 0.5)
 	else:
 		_env.ambient_light_color = Color(0.82, 0.9, 1.0)
 		_env.ambient_light_energy = 0.42
@@ -122,6 +137,9 @@ func _set_env(kind: String) -> void:
 		_sun.light_color = Color(1.0, 0.95, 0.82)
 		_sun.light_energy = 0.7
 		_sun.rotation_degrees = Vector3(-38, 40, 0)
+		_sky_mat.sky_top_color = Color(0.25, 0.55, 0.95)
+		_sky_mat.sky_horizon_color = Color(0.72, 0.88, 0.95)
+		_sky_mat.ground_horizon_color = Color(0.72, 0.88, 0.95)
 		_motes.emission_box_extents = Vector3(30, 12, 30)
 
 # ------------------------------------------------------------------ materials
@@ -504,6 +522,7 @@ func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> voi
 	_add_mesh(mesh, _terrain_mat(), Vector3.ZERO)
 
 var _water_mat: ShaderMaterial
+var _sky_mat: ProceduralSkyMaterial
 var _refl_vp: SubViewport
 var _refl_cam: Camera3D
 
@@ -826,6 +845,7 @@ func _setup_views() -> void:
 		"vista_a": [Vector3(0, vgh + 21.0, 82.0), Vector3(20, vgh + 11.0, -40.0), "vista"],
 		"vista_b": [Vector3(-12, _gh(-12.0, 20.0) + 2.4, 20.0), Vector3(40, 5.0, -50.0), "vista"],
 		"lake_shore": [Vector3(88, _gh(88.0, -22.0) + 1.5, -22.0), Vector3(48, WATER_Y + 1.0, -72), "vista"],
+		"lake_dusk": [Vector3(88, _gh(88.0, -22.0) + 1.5, -22.0), Vector3(40, WATER_Y + 4.0, -80), "dusk"],
 		"lake_low": [Vector3(30, _gh(30.0, -38.0) + 1.0, -38.0), Vector3(70, WATER_Y + 0.5, -78), "vista"],
 		"lake_high": [Vector3(30, _gh(30.0, -20.0) + 24.0, -10.0), Vector3(60, WATER_Y, -70), "vista"],
 		"meadow": [Vector3(10, _gh(10.0, 70.0) + 1.6, 70.0), Vector3(30, _gh(10.0, 70.0) + 2.5, -10.0), "vista"],
@@ -856,7 +876,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	if _water_mat and _sun:
-		_water_mat.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
 		_update_reflection()
 	var v := Vector3.ZERO
 	if Input.is_key_pressed(KEY_W): v.z -= 1.0

@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, depth_draw_always, cull_back;
+render_mode depth_draw_always, cull_back, specular_disabled;
 // Realistic water with a painterly finish (the painterly filter does the brush work on top).
 //  - smooth wave normals from two scrolling seamless normal maps plus a few long swells
 //  - planar reflection of the real scenery (mirror camera), strength by Fresnel
@@ -21,8 +21,7 @@ uniform vec3 shallow_tint : source_color = vec3(0.5, 0.78, 0.7);
 uniform vec3 absorb = vec3(0.55, 0.16, 0.09);                      // per metre: red, green, blue
 uniform vec3 foam_col : source_color = vec3(0.95, 0.98, 0.96);
 uniform vec3 sky_col : source_color = vec3(0.6, 0.78, 0.95);
-uniform vec3 sun_dir = vec3(0.4, 0.7, 0.5);
-uniform vec3 sun_col : source_color = vec3(1.0, 0.95, 0.8);
+uniform float glint = 1.0;
 uniform float wave_strength = 0.9;
 uniform float foam_width = 0.7;
 uniform float refraction = 0.06;
@@ -59,7 +58,7 @@ void fragment() {
 	vec3 nb = texture(normal_b, p * 0.11 + vec2(-t * 0.009, t * 0.007) - fl * 0.11).xyz * 2.0 - 1.0;
 	vec3 nc = texture(normal_b, p * 0.37 + vec2(t * 0.02, -t * 0.015) - fl * 0.37).xyz * 2.0 - 1.0;
 	float fade = 1.0 / (1.0 + cam_dist * 0.012);
-	vec2 grad = (na.xy * 0.45 + nb.xy * 0.4 + nc.xy * 0.18 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t);
+	vec2 grad = (na.xy * 0.55 + nb.xy * 0.28 + nc.xy * 0.07 * fade) * wave_strength * mix(0.35, 1.0, fade) + swell(p, t);
 	vec3 n_w = normalize(vec3(-grad.x, 1.0, -grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
 
@@ -85,20 +84,13 @@ void fragment() {
 	vec3 trans = exp(-absorb * thick);
 	vec3 under = bed * trans * mix(vec3(1.0), shallow_tint, 1.0 - trans.r);
 	vec3 scatter = scatter_col * (1.0 - exp(-thick * 0.18));
-	vec3 col = under + scatter;
 
 	// --- reflection of the real scenery, strength by Fresnel
 	float cosv = clamp(dot(n_v, normalize(VIEW)), 0.0, 1.0);
 	float fresnel = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
 	vec2 rf = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n_v.xy * 0.04 * fade * vec2(1.0, -1.0);
 	vec3 refl = mix(sky_col, texture(reflect_tex, clamp(rf, vec2(0.002), vec2(0.998))).rgb, use_reflection);
-	col = mix(col, refl, clamp(fresnel * 1.15 + 0.03, 0.0, 0.95));
-
-	// --- smooth sun glitter
-	vec3 view_w = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
-	vec3 h = normalize(normalize(sun_dir) + view_w);
-	float nh = max(dot(n_w, h), 0.0);
-	col += sun_col * (pow(nh, 300.0) * 2.5 + pow(nh, 60.0) * 0.12);
+	float F = clamp(fresnel * 1.15 + 0.03, 0.0, 0.95);
 
 	// --- thin, soft shoreline foam
 	float fn = texture(foam_tex, p * 0.28 + vec2(0.0, t * 0.012)).r;
@@ -107,8 +99,24 @@ void fragment() {
 	float edge = depth_m + (fn - 0.5) * 0.6 + (fn2 - 0.5) * 0.25 - wash * 0.12;
 	float foam = smoothstep(foam_width, foam_width * 0.15, edge) * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5 + 0.15);
 	foam = max(foam, smoothstep(0.12, 0.0, edge) * 0.8);
-	col = mix(col, foam_col, clamp(foam, 0.0, 0.92));
-
-	ALBEDO = col;
+	foam = clamp(foam, 0.0, 0.92);
+	// what is already lit (the bed and the mirrored scenery) glows from the surface;
+	// the scattered body colour and the foam are lit by the real lights, so they follow the sun, shadows and dusk
+	vec3 lit_part = scatter * (1.0 - F);
+	vec3 seen_part = mix(under, refl, F);
+	ALBEDO = mix(lit_part, foam_col * 0.85, foam);
+	EMISSION = seen_part * (1.0 - foam);
+	NORMAL = n_v;
+	ROUGHNESS = 0.05;
 	ALPHA = clamp(depth_m * 5.0, 0.0, 1.0);
+}
+
+void light() {
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	// sun and moon glints: sharp, shadowed by towers and trees
+	vec3 h = normalize(LIGHT + VIEW);
+	float nh = max(dot(NORMAL, h), 0.0);
+	float s = pow(nh, 300.0) * 2.5 + pow(nh, 60.0) * 0.12;
+	SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * s * glint * step(0.001, ndl);
 }
