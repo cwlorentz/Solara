@@ -41,6 +41,16 @@ const LAKE_MAX_AREA := 160000.0       # 400 m x 400 m
 	set(v):
 		use_colliders = v
 		_queue_rebuild()
+## Ocean only: how far the tide raises and lowers the sea, in metres. The waterline moves up and down the beach with it.
+@export var tide_height := 0.5:
+	set(v):
+		tide_height = maxf(v, 0.0)
+		_apply_params()
+## Ocean only: seconds for one full tide cycle (ebb and flow). Real tides take hours; this is sped up so you can see it.
+@export var tide_period := 600.0:
+	set(v):
+		tide_period = maxf(v, 10.0)
+		_apply_params()
 ## Keep the water in step with the world: re-measures the ground when it changes.
 @export var live_update := true
 ## Freeze the baked ground and wave data (no more re-measuring) once the world is finished.
@@ -276,6 +286,8 @@ func _apply_params() -> void:
 			_sp("detail_scale", 0.1)
 			_sp("edge_soft", 0.2)
 			_sp("wet_dark", 0.0)
+			_sp("tide_height", tide_height)
+			_sp("tide_period", tide_period)
 
 ## take the sky colours from the scene's own sky so reflections always match it
 func _sync_sky() -> void:

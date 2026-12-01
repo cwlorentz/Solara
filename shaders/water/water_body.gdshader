@@ -47,6 +47,8 @@ uniform float chop_amp = 0.35;
 uniform float chop_far = 45.0;      // travel time (s) from the shore at which the sea is fully choppy
 uniform float runup = 0.35;
 uniform float break_ratio = 0.78;
+uniform float tide_height = 0.5;    // ocean: how far the tide raises and lowers the sea (m)
+uniform float tide_period = 600.0;  // ocean: seconds for a full ebb and flow
 
 varying vec3 wpos;
 varying vec3 wnorm;
@@ -58,6 +60,13 @@ struct Surf {
 	float foam;
 	float chop;   // wind-chop steepness, 0 at the shore and growing offshore
 };
+
+float wr_len(float s, float w) {
+	return textureLod(foam_tex, vec2(s * 0.003 + w * 0.173, w * 0.071 + 0.3), 0.0).r;
+}
+float wr_bend(float s, float w) {
+	return textureLod(foam_tex, vec2(s * 0.0045 + w * 0.37, w * 0.113 + 0.55), 0.0).r;
+}
 
 Surf surface_at(vec3 wp, float t) {
 	Surf s;
@@ -93,7 +102,8 @@ Surf surface_at(vec3 wp, float t) {
 	}
 	float ins;
 	float gh = ground_h(wp, ins);
-	float d = mix(40.0, water_level - gh, ins);
+	float tide = (kind == 2) ? tide_height * sin(6.2831853 * t / tide_period) : 0.0;
+	float d = mix(40.0, water_level + tide - gh, ins);
 	vec2 wd = normalize(wind_dir);
 	vec2 pw = wp.xz;
 	if (kind == 1) {
@@ -125,9 +135,11 @@ Surf surface_at(vec3 wp, float t) {
 	vec2 perp = vec2(-dir.y, dir.x);
 	float s_al = dot(wp.xz, perp);                          // position along the crest line
 	float th0 = omega * (t + T);
-	float widx = floor((th0 + 1.5707963) / 6.2831853);      // which wave this is (changes in the trough)
-	float r_len = textureLod(foam_tex, vec2(s_al * 0.003 + widx * 0.173, widx * 0.071 + 0.3), 0.0).r;
-	float r_bend = textureLod(foam_tex, vec2(s_al * 0.0045 + widx * 0.37, widx * 0.113 + 0.55), 0.0).r;
+	float u0 = (th0 + 1.5707963) / 6.2831853;
+	float widx = floor(u0);
+	float wblend = smoothstep(0.7, 1.0, fract(u0));          // ease into the next wave's character before the trough: no jump
+	float r_len = mix(wr_len(s_al, widx), wr_len(s_al, widx + 1.0), wblend);
+	float r_bend = mix(wr_bend(s_al, widx), wr_bend(s_al, widx + 1.0), wblend);
 	float env = smoothstep(0.3, 0.7, r_len);                // 0 = this stretch of the wave is barely there
 	float size_w = mix(0.12, 1.5, env);
 	float th = th0 + (r_bend - 0.5) * 3.2;                  // crests bend and wander instead of running straight
@@ -143,8 +155,8 @@ Surf surface_at(vec3 wp, float t) {
 	float hs = a * 2.0 * s01 - a_base * 0.6;                // flat trough, peaky crest of this wave's own height
 	float lean = steep * 0.9;
 	float conv = mix(0.3, 0.0, steep);
-	vec2 disp = dir * (-conv * a * cos(th) + lean * max(hs, 0.0));
-	float h = hs;
+	vec2 disp = dir * (-conv * a * cos(th) + lean * max(hs, 0.0)) * smoothstep(0.05, 1.4, d);
+	float h = hs + tide;
 	// the bore runs up the beach and the water is pulled back out; each wave runs up its own distance
 	float shore_w = 1.0 - smoothstep(0.0, 2.2, d);
 	float th_s = th0 + 0.8;
@@ -176,14 +188,20 @@ Surf surface_at(vec3 wp, float t) {
 		disp += di * (ai * 0.9 * cos(tt));
 		chop_h += ai * sin(tt) / max(am[i] * chop_amp, 0.001) * (0.7 + 0.3 * float(i % 2));
 	}
+	if (ins > 0.5) {
+		h = max(h, gh + 0.004 - wp.y);   // the sheet never floats above dry sand: the water's edge hugs the ground
+	}
 	s.off = vec3(disp.x, h, disp.y);
 	// ---- foam: the breaking wave's crest, the spill down its face and the white water it leaves behind
-	float pf = fract((th + 1.5707963) / 6.2831853);          // 0.5 = crest; below = the face toward shore; above = behind it
-	float brk = smoothstep(0.5, 0.8, ratio);
-	float crestz = smoothstep(0.38, 0.5, pf) * (1.0 - smoothstep(0.5, 0.58, pf));
-	float facez = smoothstep(0.22, 0.45, pf) * (1.0 - smoothstep(0.45, 0.52, pf));
-	float trailz = smoothstep(0.5, 0.56, pf) * (1.0 - smoothstep(0.58, 0.95, pf));
+	float sn = sin(th);                                     // +1 at the crest
+	float cs = cos(th);                                     // >0 on the shoreward face, <0 behind the crest
+	float brk = smoothstep(0.45, 0.8, ratio);
+	float crestz = smoothstep(0.5, 0.9, sn);
+	float facez = smoothstep(0.1, 0.7, sn) * smoothstep(0.0, 0.5, cs);
+	float trailz = smoothstep(-0.2, 0.7, sn) * smoothstep(0.0, 0.5, -cs);
 	s.foam = brk * (1.0 * crestz + 0.7 * facez + 0.75 * trailz) * (1.0 - smoothstep(0.0, 0.1, 0.1 - d));
+	// a little foam on the crests of the bigger open-water swells too
+	s.foam += (1.0 - brk) * smoothstep(0.18, 0.4, ratio) * smoothstep(0.7, 0.98, sn) * 0.5 * smoothstep(0.3, 1.5, d);
 	s.chop = far * chop_h;
 	s.foam += (1.0 - smoothstep(0.0, 0.35, d)) * (0.3 + 0.5 * sw);
 	return s;
@@ -318,7 +336,8 @@ void fragment() {
 		float l1 = texture(foam_tex, (p - fu * fract(t * 0.5 + 0.5) * 1.1) * 0.5 + 0.41).r;
 		lace = mix(l0, l1, abs(fp * 2.0 - 1.0)) * 0.75 + fn2 * 0.4;
 	}
-	float foam = clamp(v_foam, 0.0, 1.0) * smoothstep(0.3, 0.62, lace + 0.1);
+	float foam = clamp(v_foam, 0.0, 1.0);
+	foam *= smoothstep(0.5, 0.95, lace + foam * 0.7);   // thick foam is solid, thin foam is lacy
 	// whitecaps: streaks on the steepest wind chop
 	foam = max(foam, smoothstep(2.4, 3.4, v_chop) * smoothstep(0.45, 0.7, lace) * 0.7);
 	if (kind == 3) {
