@@ -68,8 +68,27 @@ Surf surface_at(vec3 wp, float t) {
 		return s;
 	}
 	if (kind == 3) {
-		// a river keeps a nearly flat surface; the motion is in the flow-driven ripples of the fragment shader
-		s.off.y = 0.012 * sin(dot(wp.xz, vec2(1.3, 0.8)) - t * 1.4);
+		// a river's surface has real height: water piles up and rolls in standing waves around rocks, and
+		// runs in travelling waves down the steep stretches (the baked flow gives speed, distance to rocks, rapids)
+		vec2 fuv = (wp.xz - dom_origin) / dom_size;
+		vec4 fl = textureLod(flow_tex, clamp(fuv, vec2(0.0), vec2(1.0)), 0.0);
+		vec2 u = fl.rg * flow_speed_scale;
+		float sp = length(u);
+		float ds = fl.b;
+		float rap = fl.a;
+		vec2 fd = (sp > 0.02) ? u / sp : vec2(0.0, 1.0);
+		float nz = textureLod(foam_tex, wp.xz * 0.06 + vec2(0.0, -t * 0.01), 0.0).r;
+		float nz2 = textureLod(foam_tex, wp.xz * 0.19 - fd * t * 0.05, 0.0).r;
+		float live = smoothstep(0.02, 0.3, sp);
+		float h = 0.0;
+		h += 0.11 * clamp(sp, 0.0, 2.0) * exp(-ds * 0.4) * sin(ds * 3.0 - t * 0.5) * live;
+		h += 0.09 * exp(-ds * 1.2) * live;
+		h += rap * (0.10 + 0.1 * nz) * sin(dot(wp.xz, fd) * 2.1 - t * (1.0 + sp * 1.6) + nz * 7.0) * live;
+		h += rap * 0.12 * (nz2 - 0.5) * live;
+		h += 0.015 * sin(dot(wp.xz, fd) * 3.3 - t * sp * 2.0 + nz * 5.0) * live;
+		h = (h == h) ? clamp(h, -0.5, 0.5) : 0.0;
+		s.off.y = h;
+		s.foam = smoothstep(0.05, 0.13, h) * clamp(0.35 + rap, 0.0, 1.0) * live;
 		return s;
 	}
 	float ins;
@@ -176,9 +195,9 @@ void vertex() {
 	wnorm = vec3(0.0, 1.0, 0.0);
 	v_foam = 0.0;
 	v_chop = 0.0;
-	if (kind != 0 && kind != 3) {
+	if (kind != 0) {
 		float t = TIME;
-		float e = 0.35;
+		float e = (kind == 3) ? 0.2 : 0.35;
 		Surf s0 = surface_at(wp, t);
 		Surf sx = surface_at(wp + vec3(e, 0.0, 0.0), t);
 		Surf sz = surface_at(wp + vec3(0.0, 0.0, e), t);
@@ -221,25 +240,30 @@ void fragment() {
 		vec4 fl = texture(flow_tex, clamp(fuv, vec2(0.0), vec2(1.0)));
 		vec2 u = fl.rg * flow_speed_scale;
 		river_turb = fl.a;
-		float ph0 = fract(t * 0.35);
-		float ph1 = fract(t * 0.35 + 0.5);
+		float ph0 = fract(t * 0.5);
+		float ph1 = fract(t * 0.5 + 0.5);
 		float w1 = abs(ph0 * 2.0 - 1.0);
-		vec2 o0 = u * ph0 * 2.8;
-		vec2 o1 = u * ph1 * 2.8;
-		vec3 a0 = texture(normal_a, (p - o0) * detail_scale * 0.5).xyz * 2.0 - 1.0;
-		vec3 a1 = texture(normal_a, (p - o1) * detail_scale * 0.5 + 0.37).xyz * 2.0 - 1.0;
-		vec3 b0 = texture(normal_b, (p - o0 * 1.3) * detail_scale * 1.6).xyz * 2.0 - 1.0;
-		vec3 b1 = texture(normal_b, (p - o1 * 1.3) * detail_scale * 1.6 + 0.61).xyz * 2.0 - 1.0;
+		vec2 o0 = u * ph0 * 1.1;
+		vec2 o1 = u * ph1 * 1.1;
+		// fake parallax: coarse ripples sit "deeper" than fine ones, so they slide against each other as you move
+		vec3 vw = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+		vec2 par = vw.xz / max(vw.y, 0.25) * 0.05;
+		vec2 pa = p + par;
+		vec2 pb = p - par * 0.5;
+		vec3 a0 = texture(normal_a, (pa - o0) * detail_scale * 0.5).xyz * 2.0 - 1.0;
+		vec3 a1 = texture(normal_a, (pa - o1) * detail_scale * 0.5 + 0.37).xyz * 2.0 - 1.0;
+		vec3 b0 = texture(normal_b, (pb - o0 * 1.3) * detail_scale * 1.6).xyz * 2.0 - 1.0;
+		vec3 b1 = texture(normal_b, (pb - o1 * 1.3) * detail_scale * 1.6 + 0.61).xyz * 2.0 - 1.0;
 		vec2 ga = mix(a0.xy, a1.xy, w1);
 		vec2 gb = mix(b0.xy, b1.xy, w1);
 		float speed = length(u);
-		grad = (ga * 0.55 + gb * 0.45) * detail_strength * (0.5 + 0.6 * clamp(speed, 0.0, 2.0)) * mix(0.4, 1.0, fade);
+		grad = (ga * 0.55 + gb * 0.45) * detail_strength * (0.5 + 0.6 * clamp(speed, 0.0, 2.0)) * (1.0 + river_turb) * mix(0.4, 1.0, fade);
 	} else {
 		vec3 na = texture(normal_a, p * detail_scale * 0.3 + wdn * t * 0.012).xyz * 2.0 - 1.0;
 		vec3 nb = texture(normal_b, p * detail_scale + vec2(-wdn.y, wdn.x) * t * 0.02).xyz * 2.0 - 1.0;
 		grad = (na.xy * 0.6 + nb.xy * 0.4) * detail_strength * mix(0.4, 1.0, fade);
 	}
-	vec3 base_n = (kind == 0 || kind == 3) ? vec3(0.0, 1.0, 0.0) : normalize(wnorm);
+	vec3 base_n = (kind == 0) ? vec3(0.0, 1.0, 0.0) : normalize(wnorm);
 	vec3 n_w = normalize(base_n + vec3(grad.x, 0.0, grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
 
@@ -287,11 +311,18 @@ void fragment() {
 	float fn = texture(foam_tex, p * 0.35 + wdn * t * 0.02).r;
 	float fn2 = texture(foam_tex, p * 1.3 - wdn * t * 0.03).r;
 	float lace = fn * 0.65 + fn2 * 0.55;
+	if (kind == 3) {
+		vec2 fu = texture(flow_tex, clamp((p - dom_origin) / dom_size, vec2(0.0), vec2(1.0))).rg * flow_speed_scale;
+		float fp = fract(t * 0.5);
+		float l0 = texture(foam_tex, (p - fu * fp * 1.1) * 0.5).r;
+		float l1 = texture(foam_tex, (p - fu * fract(t * 0.5 + 0.5) * 1.1) * 0.5 + 0.41).r;
+		lace = mix(l0, l1, abs(fp * 2.0 - 1.0)) * 0.75 + fn2 * 0.4;
+	}
 	float foam = clamp(v_foam, 0.0, 1.0) * smoothstep(0.3, 0.62, lace + 0.1);
 	// whitecaps: streaks on the steepest wind chop
 	foam = max(foam, smoothstep(2.4, 3.4, v_chop) * smoothstep(0.45, 0.7, lace) * 0.7);
 	if (kind == 3) {
-		foam = max(foam, smoothstep(0.35, 0.8, river_turb) * smoothstep(0.35, 0.65, lace) * 0.85);
+		foam = max(foam, smoothstep(0.45, 0.95, river_turb) * smoothstep(0.45, 0.75, lace) * 0.6);
 	}
 	foam = clamp(foam, 0.0, 0.9);
 

@@ -128,20 +128,21 @@ func _find_env(n: Node) -> WorldEnvironment:
 func _build_mesh() -> void:
 	if _mi:
 		_mi.queue_free()
-	var rows := _pts.size()
-	var m := 14
+	var m := maxi(int(width / 0.4), 14)
+	var fine := _fine_pts()
+	var rows := fine.size()
 	var half := width * 0.5 + 0.6   # a little wider than the water: the ground decides where it really ends
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var idx := PackedInt32Array()
 	for i in rows:
-		var a := _pts[maxi(i - 1, 0)]
-		var b := _pts[mini(i + 1, rows - 1)]
+		var a := fine[maxi(i - 1, 0)]
+		var b := fine[mini(i + 1, rows - 1)]
 		var tan := Vector3(b.x - a.x, 0.0, b.z - a.z).normalized()
 		var right := Vector3(-tan.z, 0.0, tan.x)
 		for j in m + 1:
 			var f := float(j) / float(m) * 2.0 - 1.0
-			verts.append(_pts[i] + right * f * half)
+			verts.append(fine[i] + right * f * half)
 			norms.append(Vector3.UP)
 	for i in rows - 1:
 		for j in m:
@@ -161,6 +162,16 @@ func _build_mesh() -> void:
 	_mi.global_transform = Transform3D()
 	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_mi)
+
+func _fine_pts() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var last := _pts.size() - 1
+	for i in last * 2 + 1:
+		var f := float(i) * 0.5
+		var i0 := int(floor(f))
+		var i1 := mini(i0 + 1, last)
+		out.append(_pts[i0].lerp(_pts[i1], f - float(i0)))
+	return out
 
 # ------------------------------------------------------------------ the bake
 func _bake() -> void:
@@ -260,26 +271,40 @@ func _bake() -> void:
 						cnt += 1
 					if cnt > 0:
 						phi[k] += omega * (sum / float(cnt) - phi[k])
-	# velocity = -grad(phi), turbulence where the water is much faster or slower than the river's normal pace
-	var img := Image.create(nx, nz, false, Image.FORMAT_RGBAF)
+	# slope of the river along its course: steeper stretches run faster and break into rapids
+	var slope_row := PackedFloat32Array()
+	slope_row.resize(rows)
+	for i in rows:
+		var a0 := _pts[maxi(i - 3, 0)]
+		var b0 := _pts[mini(i + 3, rows - 1)]
+		var dd := Vector2(a0.x - b0.x, a0.z - b0.z).length()
+		slope_row[i] = maxf((a0.y - b0.y) / maxf(dd, 0.1), 0.0)
+	# velocity = -grad(phi); turbulence where the water is much faster or slower than the river's normal pace
+	var ux := PackedFloat32Array()
+	var uz := PackedFloat32Array()
+	var tb := PackedFloat32Array()
+	ux.resize(n)
+	uz.resize(n)
+	tb.resize(n)
 	var ref := maxf(flow_speed, 0.05)
 	for j in nz:
 		for i in nx:
 			var k := j * nx + i
 			if fluid[k] == 0:
-				img.set_pixel(i, j, Color(0, 0, 0, 0))
 				continue
 			var pl := phi[k - 1] if (i > 0 and fluid[k - 1] == 1) else phi[k]
 			var pr := phi[k + 1] if (i < nx - 1 and fluid[k + 1] == 1) else phi[k]
 			var pu := phi[k - nx] if (j > 0 and fluid[k - nx] == 1) else phi[k]
 			var pd := phi[k + nx] if (j < nz - 1 and fluid[k + nx] == 1) else phi[k]
 			var u := Vector2(-(pr - pl), -(pd - pu)) / (2.0 * cell)
-			# slow in the shallows
 			var depth := level[k] - bed[k]
 			u *= smoothstep(0.03, 0.4, depth)
+			var sl := slope_row[clampi(int(along[k]), 0, rows - 1)]
+			u *= clampf(1.0 + 22.0 * sl, 1.0, 2.6)
+			ux[k] = u.x
+			uz[k] = u.y
 			var sp := u.length()
-			var turb := clampf((sp / ref - 1.5) * 1.2, 0.0, 1.0)
-			# near a rock or bank, fast water is white water
+			var turb := clampf((sp / ref - 1.6) * 1.0, 0.0, 1.0)
 			var near_solid := 0.0
 			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var ni: int = i + d.x
@@ -287,7 +312,53 @@ func _bake() -> void:
 				if ni >= 0 and nj >= 0 and ni < nx and nj < nz and fluid[nj * nx + ni] == 0 and chan[nj * nx + ni] == 1:
 					near_solid = 1.0
 			turb = maxf(turb, near_solid * smoothstep(0.7, 1.3, sp / ref) * 0.9)
-			img.set_pixel(i, j, Color(u.x, u.y, 1.0, turb))
+			var rapid := smoothstep(0.01, 0.04, sl)
+			tb[k] = maxf(turb, rapid * 0.55)
+	# smooth the flow so the ripples don't kink from cell to cell
+	for pass_i in 2:
+		var bx := ux.duplicate()
+		var bz := uz.duplicate()
+		for j in range(1, nz - 1):
+			for i in range(1, nx - 1):
+				var k := j * nx + i
+				if fluid[k] == 0:
+					continue
+				var sx := 0.0
+				var sz := 0.0
+				var w := 0.0
+				for dj in range(-1, 2):
+					for di in range(-1, 2):
+						var k2 := k + dj * nx + di
+						if fluid[k2] == 1:
+							var wt := 2.0 if (di == 0 and dj == 0) else 1.0
+							sx += ux[k2] * wt
+							sz += uz[k2] * wt
+							w += wt
+				bx[k] = sx / w
+				bz[k] = sz / w
+		ux = bx
+		uz = bz
+	# distance (m) to the nearest rock or island standing in the water
+	var dist := PackedFloat32Array()
+	dist.resize(n)
+	for k in n:
+		dist[k] = 0.0 if (chan[k] == 1 and fluid[k] == 0) else 8.0
+	for j in range(1, nz):
+		for i in range(1, nx - 1):
+			var k := j * nx + i
+			dist[k] = minf(dist[k], minf(dist[k - 1] + cell, minf(dist[k - nx] + cell, minf(dist[k - nx - 1], dist[k - nx + 1]) + cell * 1.414)))
+	for j in range(nz - 2, -1, -1):
+		for i in range(nx - 2, 0, -1):
+			var k := j * nx + i
+			dist[k] = minf(dist[k], minf(dist[k + 1] + cell, minf(dist[k + nx] + cell, minf(dist[k + nx - 1], dist[k + nx + 1]) + cell * 1.414)))
+	var img := Image.create(nx, nz, false, Image.FORMAT_RGBAF)
+	for j in nz:
+		for i in nx:
+			var k := j * nx + i
+			if fluid[k] == 0:
+				img.set_pixel(i, j, Color(0, 0, minf(dist[k], 8.0), 0))
+			else:
+				img.set_pixel(i, j, Color(ux[k], uz[k], minf(dist[k], 8.0), tb[k]))
 	_flow_tex = ImageTexture.create_from_image(img)
 	_probe = _probe_now()
 	print("WaterRiver '", name, "' baked ", nx, "x", nz, " cells in ", Time.get_ticks_msec() - t0, " ms")
