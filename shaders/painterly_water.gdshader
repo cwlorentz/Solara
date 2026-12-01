@@ -5,9 +5,10 @@ render_mode depth_draw_always, cull_disabled, specular_disabled;
 //  - planar reflection of the real scenery (mirror camera), strength by Fresnel
 //  - depth absorption: red light dies first, so shallows are clear and deep water goes blue-green
 //  - the bed shows through the shallows, bent by the ripples
-//  - thin soft shoreline foam from a smooth noise texture
+//  - a clean curved waterline from the smooth heightmap, waves that settle toward the shore
 //  - smooth sun glitter
 
+#include "res://shaders/shore.gdshaderinc"
 uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D normal_a : filter_linear_mipmap, repeat_enable;
@@ -34,6 +35,7 @@ uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
 varying vec3 wpos;
+varying float shore_k;   // 0 right at the shore, 1 in open water (waves grow with the depth)
 
 // long swells as travelling sines; the same function gives the height (vertex) and the slope (fragment)
 const vec2 D1 = vec2(0.9439, 0.3303);
@@ -56,7 +58,13 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// real wave geometry; calmer toward the horizon where the mesh is coarse
 	float far_fade = 1.0 / (1.0 + length(VERTEX.xz) / 260.0);
-	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade;
+	// near the beach the swell and the ripples die away: the water settles flat and the lapping is done at the
+	// water's edge by the shore swash instead of the whole surface heaving over the sand
+	vec2 vg;
+	float vin;
+	float vgh = ground_smooth(wpos.xz, vg, vin);
+	shore_k = mix(1.0, smoothstep(0.1, 2.6, wpos.y - vgh), vin);
+	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade * shore_k;
 	// the small ripples are real geometry close to the camera (so they show up when you swim or kneel at the
 	// water), and fade back to the painted normal-map look in the distance
 	float near_r = 1.0 - smoothstep(8.0, 40.0, length(wpos.xz - CAMERA_POSITION_WORLD.xz));
@@ -64,7 +72,7 @@ void vertex() {
 		vec2 fl = flow * TIME;
 		float ra = textureLod(height_tex, wpos.xz * 0.035 + vec2(TIME * 0.006, TIME * 0.004) - fl * 0.035, 0.0).r - 0.5;
 		float rb = textureLod(height_b, wpos.xz * 0.11 + vec2(-TIME * 0.009, TIME * 0.007) - fl * 0.11, 0.0).r - 0.5;
-		VERTEX.y += (ra * 0.22 + rb * 0.14) * wave_strength * ripple_height * near_r;
+		VERTEX.y += (ra * 0.22 + rb * 0.14) * wave_strength * ripple_height * near_r * shore_k;
 	}
 }
 
@@ -102,6 +110,12 @@ void fragment() {
 	vp.xyz /= vp.w;
 	float surf_z = -VERTEX.z;
 	float depth_m = max(-vp.z - surf_z, 0.0);
+	// at the shore the depth comes from the smooth heightmap instead of the triangle mesh: a clean curved waterline
+	vec2 sg;
+	float sin_;
+	float sgh = ground_smooth(wpos.xz, sg, sin_);
+	float depth_sm = mix(depth_m, max(wpos.y - sgh, 0.0), sin_);
+	float shore_w = 1.0 - smoothstep(0.0, 0.9, depth_sm);
 
 	// --- what is under the water: the bed, seen through a ripple-bent lens
 	vec2 ruv = SCREEN_UV + n_v.xy * refraction * clamp(depth_m * 0.5, 0.0, 1.0) * fade;
@@ -131,24 +145,20 @@ void fragment() {
 	float pa = texture(foam_tex, sp).r;
 	float pb = texture(foam_tex, p * vec2(0.17, 0.52) - vec2(t * 0.02, -t * 0.006) + pa * 0.15).r;
 	float pc = texture(foam_tex, p * vec2(0.45, 1.3) + vec2(t * 0.03, 0.0)).r;
-	float patches = smoothstep(0.46, 0.62, pa * 0.55 + pb * 0.33 + pc * 0.12) * mix(0.55, 1.0, fade) * mix(0.4, 1.0, smoothstep(0.3, 2.0, depth_m));
+	float patches = smoothstep(0.46, 0.62, pa * 0.55 + pb * 0.33 + pc * 0.12) * mix(0.55, 1.0, fade) * mix(0.4, 1.0, smoothstep(0.3, 2.0, depth_sm));
 	F = clamp(F + patches * 0.3 * (1.0 - F), 0.0, 0.95);
 	refl = mix(refl, sky_col, patches * 0.25);
 
-	// --- thin, soft shoreline foam
+	// --- foam: only a faint lace along the waterline (the swash on the sand carries the leading edge), and the odd
+	// crest far from shore
 	float fn = texture(foam_tex, p * 0.28 + vec2(0.0, t * 0.012)).r;
 	float fn2 = texture(foam_tex, p * 0.9 - vec2(t * 0.02, 0.0)).r;
-	float wash = 0.5 + 0.5 * sin(t * 0.7 + depth_m * 2.5);
-	float edge = depth_m + (fn - 0.5) * 0.6 + (fn2 - 0.5) * 0.25 - wash * 0.12;
-	float foam = smoothstep(foam_width, foam_width * 0.15, edge) * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5 + 0.15);
-	foam = max(foam, smoothstep(0.12, 0.0, edge) * 0.8);
+	float lace = smoothstep(0.5, 0.75, fn * 0.55 + fn2 * 0.55);
+	float edge_band = smoothstep(0.22, 0.0, depth_sm);
+	float foam = edge_band * lace * 0.55;
 	float crest = smoothstep(0.24, 0.34, swell_h(wpos.xz, t)) * smoothstep(0.5, 0.75, fn * 0.7 + fn2 * 0.4 + 0.1);
-	foam = max(foam, crest * 0.4 * wave_height_scale);
-	// lapping waves: ridges that roll toward the shore and break into thin foam as the water gets shallow
-	float lap = 0.5 + 0.5 * sin(depth_m * 4.5 + t * 1.5 + (fn - 0.5) * 2.5);
-	float lap_band = smoothstep(0.84, 0.97, lap) * (1.0 - smoothstep(0.3, 2.4, depth_m)) * smoothstep(0.08, 0.4, depth_m);
-	foam = max(foam, lap_band * smoothstep(0.35, 0.6, fn * 0.7 + fn2 * 0.5) * 0.75);
-	foam = clamp(foam, 0.0, 0.92);
+	foam = max(foam, crest * 0.4 * wave_height_scale * (1.0 - shore_w));
+	foam = clamp(foam, 0.0, 0.8);
 	// what is already lit (the bed and the mirrored scenery) glows from the surface;
 	// the scattered body colour and the foam are lit by the real lights, so they follow the sun, shadows and dusk
 	vec3 lit_part = scatter * (1.0 - F);
@@ -157,7 +167,7 @@ void fragment() {
 	EMISSION = seen_part * (1.0 - foam);
 	NORMAL = n_v;
 	ROUGHNESS = 0.05;
-	ALPHA = clamp(depth_m * 5.0, 0.0, 1.0);
+	ALPHA = smoothstep(0.0, 0.3, depth_sm);
 	if (!FRONT_FACING) {
 		ALBEDO = vec3(0.0);
 		EMISSION = under_em;
