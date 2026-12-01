@@ -519,10 +519,8 @@ void fragment() {
 	// sun nets of light that wobble across the bed under the water
 	float dw = water_y - gh;
 	if (dw > 0.0) {
-		float c1 = 1.0 - abs(vnoise(wpos.xz * 1.5 + vec2(TIME * 0.22, TIME * 0.13)) * 2.0 - 1.0);
-		float c2 = 1.0 - abs(vnoise(wpos.xz * 2.3 - vec2(TIME * 0.17, -TIME * 0.2) + 7.0) * 2.0 - 1.0);
-		float net = pow(c1 * c2, 4.0);
-		col += vec3(0.55, 0.6, 0.4) * net * 1.6 * (1.0 - smoothstep(0.3, 3.5, dw));
+		float net = clamp(caustic(wpos.xz * 0.85, TIME * 0.5) * 0.9 + caustic(wpos.xz * 1.35 + 4.0, TIME * 0.4) * 0.5, 0.0, 1.5);
+		col += vec3(0.55, 0.6, 0.4) * net * 0.9 * (1.0 - smoothstep(0.3, 3.5, dw));
 	}
 	// the shore: damp sand, then a thin sheet of water that creeps up and drains back, with a fine lace of foam
 	// at its leading edge
@@ -533,11 +531,11 @@ void fragment() {
 		col = mix(col, col * vec3(0.8, 0.76, 0.72), damp * 0.8);
 		float sheet = smoothstep(0.0, 0.025, s) * (1.0 - smoothstep(0.0, 0.9, up));
 		vec3 film = mix(col * vec3(0.8, 0.9, 0.92), vec3(0.62, 0.82, 0.84), 0.35);
-		col = mix(col, film, sheet * 0.55);
-		float lace = vnoise(wpos.xz * 5.0 + vec2(TIME * 0.15, 0.0)) * 0.6 + vnoise(wpos.xz * 13.0 - TIME * 0.1) * 0.4;
+		col = mix(col, film, sheet * 0.4);
+		float lace = clamp(caustic(wpos.xz * 3.2, TIME * 0.35) * 0.8 + caustic(wpos.xz * 6.1 + 2.0, TIME * 0.25) * 0.5, 0.0, 1.0);
 		float lead = smoothstep(0.0, 0.02, s) * (1.0 - smoothstep(0.03, 0.09, s));
-		float trail = smoothstep(0.0, 0.03, s) * (1.0 - smoothstep(0.09, 0.2, s)) * smoothstep(0.55, 0.8, lace);
-		float foam = clamp(lead * smoothstep(0.3, 0.6, lace) * 0.9 + trail * 0.5, 0.0, 0.85) * (1.0 - smoothstep(0.0, 0.9, up));
+		float trail = smoothstep(0.0, 0.03, s) * (1.0 - smoothstep(0.09, 0.2, s)) ;
+		float foam = clamp(lead * (0.35 + 0.65 * smoothstep(0.05, 0.5, lace)) * 0.9 + trail * smoothstep(0.1, 0.5, lace) * 0.55, 0.0, 0.7) * (1.0 - smoothstep(0.0, 0.9, up));
 		col = mix(col, vec3(0.96, 0.98, 0.96), foam);
 	}
 	ALBEDO = col;
@@ -678,10 +676,60 @@ func _water() -> void:
 	_refl_vp.add_child(_refl_cam)
 	_water_mat.set_shader_parameter("reflect_tex", _refl_vp.get_texture())
 	_water_mat.set_shader_parameter("height_tex", _noise_tex(0.012, 21, false))
-	_water_mi = _add_mesh(_polar_mesh(), _water_mat, Vector3(0, WATER_Y, 0))
-	var mi := _water_mi
-	mi.layers = 2
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# nested square rings of water, each twice as coarse as the one inside it. Every ring is snapped to its own
+	# vertex spacing, so the vertices stay put in the world while you walk (they never slide through the ripples,
+	# which is what made the surface shimmer)
+	var grid := _clip_mesh()
+	for lv in WATER_LEVELS:
+		var lm := _water_mat.duplicate() as ShaderMaterial
+		var mi := _add_mesh(grid, lm, Vector3(0, WATER_Y, 0))
+		mi.scale = Vector3(0.25 * pow(2.0, lv), 1.0, 0.25 * pow(2.0, lv))
+		mi.layers = 2
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_water_levels.append(mi)
+	_water_mi = _water_levels[0]
+
+const WATER_LEVELS := 9
+const WATER_N := 128
+var _water_levels: Array[MeshInstance3D] = []
+
+## where each ring sits: snapped to its own vertex spacing, and the next ring out cuts a hole where the finer one is
+func _snap_water(cp: Vector3) -> void:
+	for lv in _water_levels.size():
+		var mi := _water_levels[lv]
+		var c := 0.25 * pow(2.0, lv)
+		var o := Vector2(floorf(cp.x / (2.0 * c)) * 2.0 * c, floorf(cp.z / (2.0 * c)) * 2.0 * c)
+		mi.global_position = Vector3(o.x, WATER_Y, o.y)
+		if lv > 0:
+			var f := _water_levels[lv - 1]
+			var fh := 0.25 * pow(2.0, lv - 1) * WATER_N * 0.5 - 0.5 * 0.25 * pow(2.0, lv - 1)
+			(mi.material_override as ShaderMaterial).set_shader_parameter("hole", Vector4(f.global_position.x, f.global_position.z, fh, 0.0))
+		else:
+			(mi.material_override as ShaderMaterial).set_shader_parameter("hole", Vector4(0, 0, -1.0, 0))
+
+## one flat square grid of WATER_N cells, one unit per cell; scaled and snapped per ring
+func _clip_mesh() -> ArrayMesh:
+	var n := WATER_N
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for j in n + 1:
+		for i in n + 1:
+			verts.append(Vector3(i - n * 0.5, 0.0, j - n * 0.5))
+			norms.append(Vector3.UP)
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			idx.append_array([a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.custom_aabb = AABB(Vector3(-n, -20, -n), Vector3(2 * n, 40, 2 * n))
+	return mesh
 
 ## a disc of water that is dense near the middle (where the camera is) and coarse far away
 func _polar_mesh() -> ArrayMesh:
@@ -1381,8 +1429,8 @@ func _process(dt: float) -> void:
 	_update_underwater()
 	if _water_mat and _sun:
 		_update_reflection()
-		if _water_mi and cam:
-			_water_mi.global_position = Vector3(cam.global_position.x, WATER_Y, cam.global_position.z)
+		if not _water_levels.is_empty() and cam:
+			_snap_water(cam.global_position)
 	if not fly_mode:
 		return
 	var v := Vector3.ZERO

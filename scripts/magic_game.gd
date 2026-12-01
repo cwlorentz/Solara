@@ -290,11 +290,13 @@ func _grass_focus() -> Vector3:
 # ------------------------------------------------------------------ frame
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
-	super._process(dt)
 	_t += dt
 	_move_player(dt)
 	cam.global_position = ppos + Vector3(0, EYE, 0)
 	cam.rotation = Vector3(_pitch, _yaw, 0.0)
+	# only now, with the camera where it will be drawn: the reflection, water rings, grass and shore all follow the
+	# camera, and doing this first left them a frame behind (the jitter when moving)
+	super._process(dt)
 	for i in cds.size():
 		cds[i] = maxf(cds[i] - dt, 0.0)
 	mana = minf(mana + (5.0 + 0.25 * level) * dt, max_mana)
