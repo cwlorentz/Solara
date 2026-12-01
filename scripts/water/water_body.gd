@@ -36,6 +36,11 @@ const LAKE_MAX_AREA := 160000.0       # 400 m x 400 m
 	set(v):
 		wind = v
 		_apply_params()
+## Also treat physics colliders (rocks, boats, debris) in the water as ground. On by default for puddles and lakes.
+@export var use_colliders := true:
+	set(v):
+		use_colliders = v
+		_queue_rebuild()
 ## Keep the water in step with the world: re-measures the ground when it changes.
 @export var live_update := true
 ## Freeze the baked ground and wave data (no more re-measuring) once the world is finished.
@@ -74,6 +79,10 @@ const RING_N := 128
 func _ready() -> void:
 	set_notify_transform(true)
 	add_to_group("water_body")
+	if not Engine.is_editor_hint() and is_inside_tree():
+		# let physics bodies register before the first measurement
+		await get_tree().physics_frame
+		await get_tree().physics_frame
 	_rebuild()
 
 func _notification(what: int) -> void:
@@ -107,15 +116,7 @@ func classify() -> Kind:
 
 # ------------------------------------------------------------------ ground
 func _ground(x: float, z: float) -> float:
-	for n in get_tree().get_nodes_in_group("water_ground"):
-		if n.has_method("ground_height_at"):
-			return n.ground_height_at(Vector2(x, z))
-	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(Vector3(x, global_position.y + 400.0, z), Vector3(x, global_position.y - 400.0, z))
-	var hit := space.intersect_ray(q)
-	if hit.is_empty():
-		return global_position.y - 400.0
-	return hit.position.y
+	return WaterGround.height(self, x, z, global_position.y, use_colliders and _kind != Kind.OCEAN)
 
 ## local (x, z) of the body -> ground height
 func _ground_local(lx: float, lz: float) -> float:

@@ -4,6 +4,7 @@ render_mode depth_draw_always, cull_disabled;
 // look/motion parameters from the size of the body, so nothing is set up by hand.
 //   kind 0  puddle : still, thin, clear; the wet ground shows through
 //   kind 1  lake   : mild wind waves, calm lapping at the shore, natural freshwater colour
+//   kind 3  river : flows along its course (baked flow field), around rocks; freshwater colour
 //   kind 2  ocean  : swell that steepens and breaks on the shore, runs up and drains back, chop and whitecaps offshore,
 //                    Caribbean colours
 #include "res://shaders/water/water_common.gdshaderinc"
@@ -19,7 +20,9 @@ uniform float gl_compat = 0.0;
 
 uniform int kind = 1;
 uniform mat3 xform_basis;   // body-local directions -> world
-uniform int shape_mode = 0;            // 0 rectangle, 1 ellipse
+uniform int shape_mode = 0;            // 0 rectangle, 1 ellipse, 2 none (rivers are cut by their own mesh)
+uniform sampler2D flow_tex : filter_linear, repeat_disable;   // rivers: rg = velocity (m/s, world x/z), b = water, a = turbulence
+uniform float flow_speed_scale = 1.0;
 uniform vec4 hole = vec4(0.0, 0.0, -1.0, 0.0);   // finer ring inside this one: world x, z, half size
 uniform vec2 wind_dir = vec2(0.8, 0.6);
 uniform float detail_strength = 0.3;   // fine ripple normals
@@ -64,6 +67,11 @@ Surf surface_at(vec3 wp, float t) {
 	if (kind == 0) {
 		return s;
 	}
+	if (kind == 3) {
+		// a river keeps a nearly flat surface; the motion is in the flow-driven ripples of the fragment shader
+		s.off.y = 0.012 * sin(dot(wp.xz, vec2(1.3, 0.8)) - t * 1.4);
+		return s;
+	}
 	float ins;
 	float gh = ground_h(wp, ins);
 	float d = mix(40.0, water_level - gh, ins);
@@ -94,48 +102,71 @@ Surf surface_at(vec3 wp, float t) {
 	dir = normalize((xform_basis * vec3(dir.x, 0.0, dir.y)).xz);
 	float omega = 6.2831853 / swell_period;
 	float far = smoothstep(6.0, chop_far, T);
+	// ---- every wave is its own wave: a finite crest with its own size and timing, so the sea never repeats
+	vec2 perp = vec2(-dir.y, dir.x);
+	float s_al = dot(wp.xz, perp);                          // position along the crest line
+	float th0 = omega * (t + T);
+	float widx = floor((th0 + 1.5707963) / 6.2831853);      // which wave this is (changes in the trough)
+	float r_len = textureLod(foam_tex, vec2(s_al * 0.003 + widx * 0.173, widx * 0.071 + 0.3), 0.0).r;
+	float r_bend = textureLod(foam_tex, vec2(s_al * 0.0045 + widx * 0.37, widx * 0.113 + 0.55), 0.0).r;
+	float env = smoothstep(0.3, 0.7, r_len);                // 0 = this stretch of the wave is barely there
+	float size_w = mix(0.12, 1.5, env);
+	float th = th0 + (r_bend - 0.5) * 3.2;                  // crests bend and wander instead of running straight
 	// shoaling (Green's law), then the breaking limit
 	float shoal = pow(clamp(14.0 / max(d, 0.3), 1.0, 9.0), 0.25);
-	float along = textureLod(foam_tex, wp.xz * 0.012, 0.0).r;     // the sea is never even along a wave
-	float Hs = swell_height * shoal * (0.8 + 0.5 * along);
+	float Hs = swell_height * shoal * size_w;
 	float ratio = Hs / max(d, 0.08);
 	float steep = smoothstep(0.2, break_ratio, ratio);
 	float H = min(Hs, break_ratio * max(d, 0.0) * 1.05);
-	float th = omega * (t + T);
 	float a = 0.5 * H;
-	float hs = a * wave_profile(th, steep);
+	float a_base = 0.5 * min(swell_height * shoal * 0.5, break_ratio * max(d, 0.0) * 1.05);
+	float s01 = pow(0.5 + 0.5 * sin(th), mix(1.0, 3.2, steep));
+	float hs = a * 2.0 * s01 - a_base * 0.6;                // flat trough, peaky crest of this wave's own height
 	float lean = steep * 0.9;
-	float conv = mix(0.35, 0.0, steep);
+	float conv = mix(0.3, 0.0, steep);
 	vec2 disp = dir * (-conv * a * cos(th) + lean * max(hs, 0.0));
 	float h = hs;
-	// the bore runs up the beach and the water is pulled back out
+	// the bore runs up the beach and the water is pulled back out; each wave runs up its own distance
 	float shore_w = 1.0 - smoothstep(0.0, 2.2, d);
-	float sw = swash_saw(omega * (t + T) + 0.8);
+	float th_s = th0 + 0.8;
+	float sw_idx = floor(th_s / 6.2831853);
+	float r_sw = textureLod(foam_tex, vec2(s_al * 0.004 + sw_idx * 0.29, sw_idx * 0.17 + 0.8), 0.0).r;
+	float sw = swash_saw(th_s) * mix(0.35, 1.25, smoothstep(0.25, 0.75, r_sw));
 	h += shore_w * runup * swell_height * (sw - 0.3);
-	// wind chop, growing with the distance from shore
-	float chop_g = mix(0.18, 1.0, far) * smoothstep(0.1, 1.5, d);
-	float wl[3] = float[3](9.0, 4.6, 2.3);
-	float am[3] = float[3](0.16, 0.085, 0.045);
-	float rot[3] = float[3](0.0, 0.55, -0.7);
+	// ---- open sea: a second, longer swell from another direction, and wind chop in patches
+	float gust = 0.35 + 1.1 * textureLod(foam_tex, wp.xz * 0.0025 + vec2(t * 0.002, 0.0), 0.0).r;
+	float chop_g = mix(0.15, 1.0, far) * smoothstep(0.1, 1.5, d) * gust;
+	vec2 wob = (vec2(textureLod(foam_tex, pw * 0.011, 0.0).r, textureLod(foam_tex, pw * 0.011 + 0.5, 0.0).r) - 0.5) * 5.0;
+	vec2 pq = pw + wob;                                     // warping the position breaks up regular rows
+	float k2 = 6.2831853 / 61.0;
+	vec2 d2 = vec2(wd.x * 0.906 - wd.y * 0.423, wd.x * 0.423 + wd.y * 0.906);
+	float sw2 = sin(k2 * dot(pq, d2) - k2 * sqrt(G / k2) * t + 1.7);
+	h += far * 0.42 * sw2 * (0.6 + 0.8 * r_len);
+	disp += d2 * (far * 0.42 * 0.5 * cos(k2 * dot(pq, d2) - k2 * sqrt(G / k2) * t + 1.7));
+	float wl[5] = float[5](11.3, 7.1, 4.3, 2.9, 1.7);
+	float am[5] = float[5](0.2, 0.13, 0.08, 0.05, 0.03);
+	float rot[5] = float[5](0.0, 0.62, -0.77, 1.15, -1.4);
 	float chop_h = 0.0;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 5; i++) {
 		float k = 6.2831853 / wl[i];
 		vec2 di = vec2(wd.x * cos(rot[i]) - wd.y * sin(rot[i]), wd.x * sin(rot[i]) + wd.y * cos(rot[i]));
 		float c = sqrt(G / k);
-		float tt = k * dot(pw, di) - k * c * t + float(i) * 2.1;
+		float tt = k * dot(pq, di) - k * c * t + float(i) * 2.1;
 		float ai = am[i] * chop_amp * chop_g;
 		h += ai * sin(tt);
 		disp += di * (ai * 0.9 * cos(tt));
-		chop_h += ai * sin(tt) / max(am[i] * chop_amp, 0.001);
+		chop_h += ai * sin(tt) / max(am[i] * chop_amp, 0.001) * (0.7 + 0.3 * float(i % 2));
 	}
 	s.off = vec3(disp.x, h, disp.y);
-	// foam: breaking crests and their wash, plus whitecaps out at sea
-	float crest = smoothstep(0.35, 0.95, 0.5 + 0.5 * sin(th));
-	float tail = smoothstep(0.1, 0.9, 0.5 + 0.5 * sin(th - 1.1));
+	// ---- foam: the breaking wave's crest, the spill down its face and the white water it leaves behind
+	float pf = fract((th + 1.5707963) / 6.2831853);          // 0.5 = crest; below = the face toward shore; above = behind it
 	float brk = smoothstep(0.5, 0.8, ratio);
-	s.foam = brk * (0.75 * crest + 0.55 * tail) * (1.0 - smoothstep(0.0, 0.1, 0.1 - d));
+	float crestz = smoothstep(0.38, 0.5, pf) * (1.0 - smoothstep(0.5, 0.58, pf));
+	float facez = smoothstep(0.22, 0.45, pf) * (1.0 - smoothstep(0.45, 0.52, pf));
+	float trailz = smoothstep(0.5, 0.56, pf) * (1.0 - smoothstep(0.58, 0.95, pf));
+	s.foam = brk * (1.0 * crestz + 0.7 * facez + 0.75 * trailz) * (1.0 - smoothstep(0.0, 0.1, 0.1 - d));
 	s.chop = far * chop_h;
-	s.foam += (1.0 - smoothstep(0.0, 0.35, d)) * (0.35 + 0.5 * sw);
+	s.foam += (1.0 - smoothstep(0.0, 0.35, d)) * (0.3 + 0.5 * sw);
 	return s;
 }
 
@@ -145,7 +176,7 @@ void vertex() {
 	wnorm = vec3(0.0, 1.0, 0.0);
 	v_foam = 0.0;
 	v_chop = 0.0;
-	if (kind != 0) {
+	if (kind != 0 && kind != 3) {
 		float t = TIME;
 		float e = 0.35;
 		Surf s0 = surface_at(wp, t);
@@ -166,7 +197,7 @@ void fragment() {
 	// only the part of the ring that lies inside the body's shape, and not where a finer ring covers it
 	vec2 flp = (inv_xform * vec4(wpos, 1.0)).xz - (dom_origin + dom_size * 0.5);
 	vec2 fq = flp / (dom_size * 0.5);
-	bool outside = (shape_mode == 1) ? (dot(fq, fq) > 1.0) : (max(abs(fq.x), abs(fq.y)) > 1.0);
+	bool outside = (shape_mode == 2) ? false : ((shape_mode == 1) ? (dot(fq, fq) > 1.0) : (max(abs(fq.x), abs(fq.y)) > 1.0));
 	if (outside || (hole.z > 0.0 && max(abs(wpos.x - hole.x), abs(wpos.z - hole.y)) < hole.z)) {
 		discard;
 	}
@@ -181,10 +212,34 @@ void fragment() {
 
 	// ---- normal: the big shape from the vertices, fine ripples from two scrolling normal maps
 	vec2 wdn = normalize(wind_dir);
-	vec3 na = texture(normal_a, p * detail_scale * 0.3 + wdn * t * 0.012).xyz * 2.0 - 1.0;
-	vec3 nb = texture(normal_b, p * detail_scale + vec2(-wdn.y, wdn.x) * t * 0.02).xyz * 2.0 - 1.0;
-	vec2 grad = (na.xy * 0.6 + nb.xy * 0.4) * detail_strength * mix(0.4, 1.0, fade);
-	vec3 base_n = (kind == 0) ? vec3(0.0, 1.0, 0.0) : normalize(wnorm);
+	vec2 grad;
+	float river_turb = 0.0;
+	if (kind == 3) {
+		// the ripples are carried by the baked flow: two phases of the normal maps slide with the water and are
+		// cross-faded, so the surface streams around rocks instead of passing through them
+		vec2 fuv = (wpos.xz - dom_origin) / dom_size;
+		vec4 fl = texture(flow_tex, clamp(fuv, vec2(0.0), vec2(1.0)));
+		vec2 u = fl.rg * flow_speed_scale;
+		river_turb = fl.a;
+		float ph0 = fract(t * 0.35);
+		float ph1 = fract(t * 0.35 + 0.5);
+		float w1 = abs(ph0 * 2.0 - 1.0);
+		vec2 o0 = u * ph0 * 2.8;
+		vec2 o1 = u * ph1 * 2.8;
+		vec3 a0 = texture(normal_a, (p - o0) * detail_scale * 0.5).xyz * 2.0 - 1.0;
+		vec3 a1 = texture(normal_a, (p - o1) * detail_scale * 0.5 + 0.37).xyz * 2.0 - 1.0;
+		vec3 b0 = texture(normal_b, (p - o0 * 1.3) * detail_scale * 1.6).xyz * 2.0 - 1.0;
+		vec3 b1 = texture(normal_b, (p - o1 * 1.3) * detail_scale * 1.6 + 0.61).xyz * 2.0 - 1.0;
+		vec2 ga = mix(a0.xy, a1.xy, w1);
+		vec2 gb = mix(b0.xy, b1.xy, w1);
+		float speed = length(u);
+		grad = (ga * 0.55 + gb * 0.45) * detail_strength * (0.5 + 0.6 * clamp(speed, 0.0, 2.0)) * mix(0.4, 1.0, fade);
+	} else {
+		vec3 na = texture(normal_a, p * detail_scale * 0.3 + wdn * t * 0.012).xyz * 2.0 - 1.0;
+		vec3 nb = texture(normal_b, p * detail_scale + vec2(-wdn.y, wdn.x) * t * 0.02).xyz * 2.0 - 1.0;
+		grad = (na.xy * 0.6 + nb.xy * 0.4) * detail_strength * mix(0.4, 1.0, fade);
+	}
+	vec3 base_n = (kind == 0 || kind == 3) ? vec3(0.0, 1.0, 0.0) : normalize(wnorm);
 	vec3 n_w = normalize(base_n + vec3(grad.x, 0.0, grad.y));
 	vec3 n_v = normalize((VIEW_MATRIX * vec4(n_w, 0.0)).xyz);
 
@@ -235,6 +290,9 @@ void fragment() {
 	float foam = clamp(v_foam, 0.0, 1.0) * smoothstep(0.3, 0.62, lace + 0.1);
 	// whitecaps: streaks on the steepest wind chop
 	foam = max(foam, smoothstep(2.4, 3.4, v_chop) * smoothstep(0.45, 0.7, lace) * 0.7);
+	if (kind == 3) {
+		foam = max(foam, smoothstep(0.35, 0.8, river_turb) * smoothstep(0.35, 0.65, lace) * 0.85);
+	}
 	foam = clamp(foam, 0.0, 0.9);
 
 	vec3 body = mix(under, refl, F);

@@ -21,6 +21,9 @@ func ground_height_at(p: Vector2) -> float:
 	var sea := -(z - shore) * 0.06 - pow(maxf(z - shore, 0.0) / 260.0, 2.0) * 10.0
 	var h := lerpf(land, sea, smoothstep(shore - 90.0, shore, z))
 	h = maxf(h, -45.0)
+	# the river bed
+	var rc := river_carve(x, z)
+	h = minf(h, rc) if rc > -1.0e8 else h
 	# lake basin
 	var dl := Vector2((x + 130.0) / 62.0, (z + 90.0) / 46.0).length()
 	h -= 7.5 * (1.0 - smoothstep(0.0, 1.0, pow(dl, 0.8)))
@@ -30,6 +33,28 @@ func ground_height_at(p: Vector2) -> float:
 	var d2 := Vector2(x - 30.0, z - 10.0).length()
 	h -= 0.05 * (1.0 - smoothstep(0.1, 0.8, d2))
 	return h
+
+const RIVER_PTS := [Vector3(110, 1.0, -200), Vector3(85, 0.9, -120), Vector3(100, 0.8, -50), Vector3(75, 0.6, 20), Vector3(82, 0.45, 80), Vector3(95, 0.3, 112)]
+const RIVER_W := 8.0
+
+## depth of the carved river bed here (or a very low number far from the river)
+func river_carve(x: float, z: float) -> float:
+	var best := 1.0e9
+	var lvl := 0.0
+	for i in RIVER_PTS.size() - 1:
+		var a: Vector3 = RIVER_PTS[i]
+		var b: Vector3 = RIVER_PTS[i + 1]
+		var ab := Vector2(b.x - a.x, b.z - a.z)
+		var t := clampf(Vector2(x - a.x, z - a.z).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var d := Vector2(x - (a.x + ab.x * t), z - (a.z + ab.y * t)).length()
+		if d < best:
+			best = d
+			lvl = lerpf(a.y, b.y, t)
+	var half := RIVER_W * 0.5
+	if best > half + 4.0:
+		return -1.0e9
+	# a smooth channel: 0.9 m below the water in the middle, rising to the bank
+	return lvl - 0.9 + (0.9 + 1.6) * smoothstep(half * 0.55, half + 3.0, best)
 
 func _ready() -> void:
 	_nz.seed = 4
@@ -148,10 +173,43 @@ func _add_water() -> void:
 	p2.position = Vector3(30, 0, 10)
 	p2.size = Vector2(1.8, 1.8)
 	add_child(p2)
-	_bodies = {"ocean": ocean, "lake": lake, "p1": p1, "p2": p2}
+	ocean.use_colliders = false
+	var river := WaterRiver.new()
+	river.name = "River"
+	river.curve = Curve3D.new()
+	for p in RIVER_PTS:
+		river.curve.add_point(p)
+	river.width = RIVER_W
+	river.flow_speed = 1.2
+	add_child(river)
+	# rocks in the current
+	for r in [[Vector3(91.5, 0.0, -90.0), 0.9], [Vector3(99.0, 0.0, -45.0), 1.1], [Vector3(78.0, 0.0, 5.0), 0.8], [Vector3(75.0, 0.0, 12.0), 0.6], [Vector3(80.5, 0.0, 60.0), 1.0]]:
+		_add_rock(r[0], r[1])
+	_bodies = {"ocean": ocean, "lake": lake, "p1": p1, "p2": p2, "river": river}
 
 func shore_z(x: float) -> float:
 	return 120.0 + _nz.get_noise_2d(x * 0.004 + 50.0, 3.0) * 40.0
+
+func _add_rock(p: Vector3, rad: float) -> void:
+	var body := StaticBody3D.new()
+	var y := ground_height_at(Vector2(p.x, p.z))
+	body.position = Vector3(p.x, y + rad * 0.55, p.z)
+	var cs := CollisionShape3D.new()
+	var sh := SphereShape3D.new()
+	sh.radius = rad
+	cs.shape = sh
+	body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = rad
+	sm.height = rad * 2.0
+	mi.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.4, 0.38, 0.35)
+	mat.roughness = 0.9
+	mi.material_override = mat
+	body.add_child(mi)
+	add_child(body)
 
 func _setup_views() -> void:
 	var sz := shore_z(40.0)
@@ -163,6 +221,8 @@ func _setup_views() -> void:
 		[-56.0, 2.4, -90.0, -110.0, -0.5, -90.0],          # lake shore
 		[15.0, 0.9, 26.0, 15.0, 0.0, 30.0],                # puddle
 		[40.0, 5.0, sz - 3.0, 70.0, -1.0, sz + 30.0],      # right at the waterline
+		[86.0, 7.0, -112.0, 95.0, 0.5, -60.0],             # river, from above upstream
+		[95.0, 3.0, -62.0, 99.0, 0.5, -42.0],              # river around a rock
 	]
 
 func _goto(i: int) -> void:
@@ -179,7 +239,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed:
 		if event.keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
+		elif event.keycode >= KEY_1 and event.keycode <= KEY_8:
 			_goto(event.keycode - KEY_1)
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_yaw -= event.relative.x * 0.0025
