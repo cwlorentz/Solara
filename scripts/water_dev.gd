@@ -34,7 +34,7 @@ func ground_height_at(p: Vector2) -> float:
 	h -= 0.05 * (1.0 - smoothstep(0.1, 0.8, d2))
 	return h
 
-const RIVER_PTS := [Vector3(110, 1.0, -200), Vector3(85, 0.9, -120), Vector3(100, 0.8, -50), Vector3(75, 0.6, 20), Vector3(82, 0.45, 80), Vector3(95, 0.3, 112)]
+const RIVER_PTS := [Vector3(110, 1.6, -200), Vector3(85, 1.5, -120), Vector3(100, 1.5, -75), Vector3(97, 0.3, -40), Vector3(75, 0.28, 20), Vector3(82, 0.26, 80), Vector3(95, 0.22, 112)]
 const RIVER_W := 8.0
 
 ## depth of the carved river bed here (or a very low number far from the river)
@@ -183,7 +183,7 @@ func _add_water() -> void:
 	river.flow_speed = 1.2
 	add_child(river)
 	# rocks in the current
-	for r in [[Vector3(91.5, 0.0, -90.0), 0.9], [Vector3(99.0, 0.0, -45.0), 1.1], [Vector3(78.0, 0.0, 5.0), 0.8], [Vector3(75.0, 0.0, 12.0), 0.6], [Vector3(80.5, 0.0, 60.0), 1.0]]:
+	for r in [[Vector3(91.5, 0.0, -90.0), 0.9], [Vector3(99.0, 0.0, -58.0), 1.1], [Vector3(96.0, 0.0, -50.0), 0.7], [Vector3(101.5, 0.0, -66.0), 0.8], [Vector3(78.0, 0.0, 5.0), 0.8], [Vector3(75.0, 0.0, 12.0), 0.6], [Vector3(80.5, 0.0, 60.0), 1.0]]:
 		_add_rock(r[0], r[1])
 	_bodies = {"ocean": ocean, "lake": lake, "p1": p1, "p2": p2, "river": river}
 
