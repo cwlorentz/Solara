@@ -34,6 +34,7 @@ uniform float wave_height_scale = 0.55; // swell height: 0.07 = glassy, 0.5 = ca
 uniform vec2 flow = vec2(0.0, 0.0);
 uniform float gl_compat = 0.0;
 
+uniform vec4 hole = vec4(0.0, 0.0, -1.0, 0.0);   // the finer ring inside this one: x, z, half-size
 varying vec3 wpos;
 varying float shore_k;   // 0 right at the shore, 1 in open water (waves grow with the depth)
 
@@ -57,7 +58,7 @@ vec2 swell(vec2 p, float t) {
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// real wave geometry; calmer toward the horizon where the mesh is coarse
-	float far_fade = 1.0 / (1.0 + length(VERTEX.xz) / 260.0);
+	float far_fade = 1.0 / (1.0 + length(wpos.xz - CAMERA_POSITION_WORLD.xz) / 260.0);
 	// near the beach the swell and the ripples die away: the water settles flat and the lapping is done at the
 	// water's edge by the shore swash instead of the whole surface heaving over the sand
 	vec2 vg;
@@ -67,16 +68,22 @@ void vertex() {
 	VERTEX.y += swell_h(wpos.xz, TIME) * wave_height_scale * far_fade * shore_k;
 	// the small ripples are real geometry close to the camera (so they show up when you swim or kneel at the
 	// water), and fade back to the painted normal-map look in the distance
-	float near_r = 1.0 - smoothstep(8.0, 40.0, length(wpos.xz - CAMERA_POSITION_WORLD.xz));
+	float near_d = length(wpos.xz - CAMERA_POSITION_WORLD.xz);
+		float near_r = 1.0 - smoothstep(8.0, 40.0, near_d);
+		float near_s = 1.0 - smoothstep(3.0, 14.0, near_d);
 	if (near_r > 0.0) {
 		vec2 fl = flow * TIME;
 		float ra = textureLod(height_tex, wpos.xz * 0.035 + vec2(TIME * 0.006, TIME * 0.004) - fl * 0.035, 0.0).r - 0.5;
 		float rb = textureLod(height_b, wpos.xz * 0.11 + vec2(-TIME * 0.009, TIME * 0.007) - fl * 0.11, 0.0).r - 0.5;
-		VERTEX.y += (ra * 0.22 + rb * 0.14) * wave_strength * ripple_height * near_r * shore_k;
+		VERTEX.y += (ra * 0.22 + rb * 0.14 * near_s) * wave_strength * ripple_height * near_r * shore_k;
 	}
 }
 
 void fragment() {
+	// the next finer ring covers this patch: leave it to that one
+	if (hole.z > 0.0 && max(abs(wpos.x - hole.x), abs(wpos.z - hole.y)) < hole.z) {
+		discard;
+	}
 	float t = TIME;
 	vec2 p = wpos.xz;
 	float cam_dist = length((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - INV_VIEW_MATRIX[3].xyz);
@@ -130,6 +137,7 @@ void fragment() {
 	float thick = depth_m / max(abs(dot(normalize(VIEW), n_v)), 0.25);
 	vec3 trans = exp(-absorb * thick);
 	vec3 under = bed * trans * mix(vec3(1.0), shallow_tint, 1.0 - trans.r);
+	under = mix(under, under * vec3(0.85, 1.08, 1.02) + vec3(0.015, 0.09, 0.08), shore_w * 0.5);   // glowing turquoise shallows
 	vec3 scatter = scatter_col * (1.0 - exp(-thick * 0.18));
 
 	// --- reflection of the real scenery, strength by Fresnel

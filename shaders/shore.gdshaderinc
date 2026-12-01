@@ -57,3 +57,18 @@ float swash_off(vec2 p, float t) {
 	float amp = 0.11 + 0.05 * sin(p.x * 0.41 + p.y * 0.29 + floor(ph / 6.2831853) * 2.3);
 	return up * amp;
 }
+
+// Smooth, tileable network of bright lines (sunlight focused by ripples). Built from sines only, so it has no
+// grid or blocky cells, however close you look.
+float caustic(vec2 p, float t) {
+	vec2 i = p;
+	float c = 1.0;
+	for (int n = 0; n < 4; n++) {
+		float tt = t * (1.0 - 3.5 / float(n + 1));
+		i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+		c += 1.0 / length(vec2(p.x / (sin(i.x + tt) * 200.0), p.y / (cos(i.y + tt) * 200.0)));
+	}
+	c /= 4.0;
+	c = 1.17 - pow(c, 1.4);
+	return pow(abs(c), 8.0);
+}
