@@ -488,23 +488,60 @@ vec3 ground_color(vec3 gpos, vec3 gnor) {
 }
 """
 
-const TERRAIN_SHADER := "shader_type spatial;\nrender_mode diffuse_toon, specular_disabled;\nvarying vec3 wpos;\nvarying vec3 wn;\n" + GROUND_COMMON + """
+const TERRAIN_SHADER := "shader_type spatial;\nrender_mode diffuse_toon, specular_disabled;\n#include \"res://shaders/shore.gdshaderinc\"\nvarying vec3 wpos;\nvarying vec3 wn;\n" + GROUND_COMMON + """
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 uniform float water_y = -0.8;
+uniform vec3 cam_pos;
 void fragment() {
-	vec3 col = ground_color(wpos, wn);
+	vec3 nrm = wn;
+	vec3 gp = wpos;
+	float near_w = 0.0;
+	float gh = wpos.y;
+	// close to the camera the ground is read from the smooth heightmap: smooth normals (no zig-zag toon edges where
+	// triangles meet) and an exact, curved shoreline
+	float cd = length(wpos.xz - cam_pos.xz);
+	if (cd < 90.0 && abs(wpos.y - water_y) < 2.5) {
+		vec2 g;
+		float ins;
+		float h = ground_smooth(wpos.xz, g, ins);
+		if (ins > 0.5) {
+			gh = h;
+			gp.y = h;
+			vec3 sn = normalize(vec3(-g.x, 1.0, -g.y));
+			nrm = normalize(mix(wn, sn, 1.0 - smoothstep(50.0, 90.0, cd)));
+			near_w = 1.0;
+		}
+	}
+	vec3 col = ground_color(gp, nrm);
 	// sun nets of light that wobble across the bed under the water
-	float dw = water_y - wpos.y;
+	float dw = water_y - gh;
 	if (dw > 0.0) {
 		float c1 = 1.0 - abs(vnoise(wpos.xz * 1.5 + vec2(TIME * 0.22, TIME * 0.13)) * 2.0 - 1.0);
 		float c2 = 1.0 - abs(vnoise(wpos.xz * 2.3 - vec2(TIME * 0.17, -TIME * 0.2) + 7.0) * 2.0 - 1.0);
 		float net = pow(c1 * c2, 4.0);
 		col += vec3(0.55, 0.6, 0.4) * net * 1.6 * (1.0 - smoothstep(0.3, 3.5, dw));
 	}
+	// the shore: damp sand, then a thin sheet of water that creeps up and drains back, with a fine lace of foam
+	// at its leading edge
+	if (near_w > 0.5 && gh > water_y - 0.15 && gh < water_y + 0.9) {
+		float up = gh - water_y;
+		float s = swash_off(wpos.xz, TIME) - up;   // > 0: the sheet covers this spot right now
+		float damp = 1.0 - smoothstep(0.0, 0.55, up);
+		col = mix(col, col * vec3(0.8, 0.76, 0.72), damp * 0.8);
+		float sheet = smoothstep(0.0, 0.025, s) * (1.0 - smoothstep(0.0, 0.9, up));
+		vec3 film = mix(col * vec3(0.8, 0.9, 0.92), vec3(0.62, 0.82, 0.84), 0.35);
+		col = mix(col, film, sheet * 0.55);
+		float lace = vnoise(wpos.xz * 5.0 + vec2(TIME * 0.15, 0.0)) * 0.6 + vnoise(wpos.xz * 13.0 - TIME * 0.1) * 0.4;
+		float lead = smoothstep(0.0, 0.02, s) * (1.0 - smoothstep(0.03, 0.09, s));
+		float trail = smoothstep(0.0, 0.03, s) * (1.0 - smoothstep(0.09, 0.2, s)) * smoothstep(0.55, 0.8, lace);
+		float foam = clamp(lead * smoothstep(0.3, 0.6, lace) * 0.9 + trail * 0.5, 0.0, 0.85) * (1.0 - smoothstep(0.0, 0.9, up));
+		col = mix(col, vec3(0.96, 0.98, 0.96), foam);
+	}
 	ALBEDO = col;
+	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
 	ROUGHNESS = 1.0;
 }
 """
@@ -514,7 +551,14 @@ func _terrain_mat() -> ShaderMaterial:
 	sh.code = TERRAIN_SHADER
 	var m := ShaderMaterial.new()
 	m.shader = sh
+	m.set_shader_parameter("hm", _hm_tex)
+	m.set_shader_parameter("hm_origin", _hm_origin)
+	m.set_shader_parameter("hm_step", _hm_step)
+	m.set_shader_parameter("hm_n", _hm_n)
+	_terrain_mats.append(m)
 	return m
+
+var _terrain_mats: Array[ShaderMaterial] = []
 
 func _grid(cx: float, cz: float, size: float, n: int, drop_inside: float) -> void:
 	var verts := PackedVector3Array()
@@ -618,6 +662,10 @@ func _water() -> void:
 	_water_mat.set_shader_parameter("foam_tex", _noise_tex(0.02, 23, false))
 	_water_mat.set_shader_parameter("height_b", _noise_tex(0.03, 22, false))
 	_water_mat.set_shader_parameter("wave_height_scale", WAVE_HEIGHT)
+	_water_mat.set_shader_parameter("hm", _hm_tex)
+	_water_mat.set_shader_parameter("hm_origin", _hm_origin)
+	_water_mat.set_shader_parameter("hm_step", _hm_step)
+	_water_mat.set_shader_parameter("hm_n", _hm_n)
 	# a mirror camera renders the scenery upside down for the reflection
 	_refl_vp = SubViewport.new()
 	_refl_vp.size = Vector2i(1280, 720)
@@ -768,7 +816,7 @@ func _update_underwater() -> void:
 func _update_reflection() -> void:
 	if _refl_cam == null or cam == null:
 		return
-	var vs := Vector2i((get_viewport().get_visible_rect().size * 0.75).round())
+	var vs := Vector2i((get_viewport().get_visible_rect().size).round())
 	if vs.x > 16 and vs != _refl_vp.size:
 		_refl_vp.size = vs
 	var cp := cam.global_position
@@ -1227,7 +1275,11 @@ func _grass_blades(rng: RandomNumberGenerator) -> void:
 	_flora_layer(100.0, 130, 18.0, 55.0, 1.4)
 
 func _update_grass() -> void:
-	if _grass_mats.is_empty() or cam == null:
+	if cam == null:
+		return
+	for tm in _terrain_mats:
+		tm.set_shader_parameter("cam_pos", cam.global_position)
+	if _grass_mats.is_empty():
 		return
 	var f := _grass_focus()
 	for m in _grass_mats:
